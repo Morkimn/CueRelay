@@ -10,4 +10,6 @@ The existing `TvController.navigate` and `TvController.send` methods are the int
 
 ## Physical-device checks
 
+On the Galaxy S24 Ultra, physical single press, double press and left swipe all reached CueRelay while it was visible and unlocked. The left swipe was confirmed after mapping it to `DPAD_LEFT`.
+
 Try a single press, double press and a swipe in each state: CueRelay visible, another app visible, screen on and locked, and screen off. For the media route, repeat with CueRelay's Windows session actively playing and compare against a known media-button input. Filter **Settings → Diagnostics** for component `spen`, or use `adb logcat -s CueRelaySpen:I`. The entries include the activity state and screen state observed when the callback arrived. Samsung documents app-specific Air Actions as foreground-only. Background or locked-screen media delivery must be verified on the target One UI version.
