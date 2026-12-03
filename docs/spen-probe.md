@@ -6,7 +6,7 @@ Samsung's Air Actions framework maps recognized gestures to key events on CueRel
 
 The existing Android MediaSession represents Windows playback. With the probe enabled, it records media button events and transport callbacks before performing their original behavior. A media callback does not identify a physical pen and may come from headphones or system controls. This session needs an available Windows playback source and enabled system media controls. It is not a TV session. [Android media-button routing](https://developer.android.com/media/legacy/media-buttons)
 
-The existing `TvController.navigate` and `TvController.send` methods are the integration point for a future mapping from pen slots to TV commands. This probe records events only and adds no TV protocol operations, foreground service, Bluetooth permission, or root dependency.
+In S Pen Remote settings, assign commands to gestures and turn on **Send commands to TV** when ready. It is off by default. CueRelay submits these commands to the already paired TV through `TvController` only from the foreground Remote tab. With command sending disabled, the same switch can be used to log events without controlling the TV. No TV update, new foreground service, Bluetooth permission, or root is required for this feature.
 
 ## Physical-device checks
 

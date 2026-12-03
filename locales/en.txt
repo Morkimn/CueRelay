@@ -287,4 +287,16 @@ Windows не смогла сохранить привязку. Проверь д
 Устройства|Devices
 Нет привязанных устройств|No paired devices
 Отправить журнал|Share log
-Тест Air Actions записывает события в журнал диагностики.|The Air Actions test records events in the diagnostics log.
+Жесты и кнопка пера|Pen gestures and button
+Отправлять команды на ТВ|Send commands to TV
+Команды доступны на открытой вкладке «Пульт». События записываются в журнал диагностики.|Commands work on the open Remote tab. Events are recorded in Diagnostics.
+Без действия|No action
+Воспроизвести / пауза|Play / pause
+Одиночное нажатие|Single press
+Двойное нажатие|Double press
+Взмах влево|Swipe left
+Взмах вправо|Swipe right
+Взмах вверх|Swipe up
+Взмах вниз|Swipe down
+Круг против часовой стрелки|Counterclockwise circle
+Круг по часовой стрелке|Clockwise circle

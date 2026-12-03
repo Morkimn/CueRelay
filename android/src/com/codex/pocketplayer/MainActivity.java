@@ -224,7 +224,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
-        if (SpenProbe.handleAirAction(this, event)) return true;
+        if (BuildProfile.DEV && SpenProbe.handleAirAction(this, event, this::sendSpenCommand)) return true;
         int key = event.getKeyCode();
         if (key != KeyEvent.KEYCODE_VOLUME_UP && key != KeyEvent.KEYCODE_VOLUME_DOWN)
             return super.dispatchKeyEvent(event);
@@ -1329,11 +1329,53 @@ public final class MainActivity extends Activity {
             settingSwitch(settingsGroup(list), R.drawable.ic_tv, tr("Показывать кнопки навигации"), "tv-navigation-pad",
                 Pairing.prefs(this).getBoolean("tv-navigation-pad", true));
             if (BuildProfile.DEV) {
-                settingSwitch(settingsGroup(list), R.drawable.ic_settings, "S Pen Remote", SpenProbe.PREFERENCE, SpenProbe.enabled(this));
-                gap(list, 8);
-                list.addView(label(tr("Тест Air Actions записывает события в журнал диагностики."), 14, dim, false));
+                menuRow(settingsGroup(list), R.drawable.ic_settings, "S Pen Remote", tr("Жесты и кнопка пера"), false, this::spenSettings);
             }
         }, this::closePanel);
+    }
+
+    private void spenSettings() {
+        panel("S Pen Remote", list -> {
+            LinearLayout options = settingsGroup(list);
+            settingSwitch(options, R.drawable.ic_settings, "S Pen Remote", SpenProbe.PREFERENCE, SpenProbe.enabled(this));
+            settingSwitch(options, R.drawable.ic_tv, tr("Отправлять команды на ТВ"), SpenProbe.TV_COMMANDS,
+                Pairing.prefs(this).getBoolean(SpenProbe.TV_COMMANDS, false));
+            gap(list, 8);
+            list.addView(label(tr("Команды доступны на открытой вкладке «Пульт». События записываются в журнал диагностики."), 14, dim, false));
+            section(list, tr("Жесты и кнопка пера"));
+            LinearLayout assignments = settingsGroup(list);
+            for (SpenProbe.Gesture gesture : SpenProbe.Gesture.values())
+                menuRow(assignments, R.drawable.ic_right, tr(gesture.label), tr(gesture.command(this).label), false,
+                    () -> chooseSpenCommand(gesture));
+        }, this::tvSettings, true);
+    }
+
+    private void chooseSpenCommand(SpenProbe.Gesture gesture) {
+        panel(tr(gesture.label), list -> {
+            LinearLayout choices = settingsGroup(list);
+            for (SpenProbe.Command command : SpenProbe.Command.values())
+                menuRow(choices, R.drawable.ic_right, tr(command.label), "", command == gesture.command(this), () -> {
+                    gesture.assign(this, command);
+                    spenSettings();
+                });
+        }, this::spenSettings, true);
+    }
+
+    private void sendSpenCommand(SpenProbe.Gesture gesture) {
+        if (!tvMode || page != Page.PLAYER || sheet != null || !hasWindowFocus() || tv.paired == null ||
+            !Pairing.prefs(this).getBoolean(SpenProbe.TV_COMMANDS, false)) return;
+        SpenProbe.Command command = gesture.command(this);
+        if (command == SpenProbe.Command.NONE) return;
+        if (command.media) {
+            Playback playback = tv.playback;
+            Playback.Source source = playback == null ? null : playback.selected;
+            if (source == null) return;
+            tv.send(command.operation, source, 0);
+        } else {
+            if (!tv.navigation) return;
+            tv.navigate(command.operation);
+        }
+        SpenProbe.record(this, "tv_command_requested_" + command.operation);
     }
 
     private void requestTvScan() {
@@ -1693,6 +1735,7 @@ public final class MainActivity extends Activity {
                 SpenProbe.record(this, checked ? "probe_enabled" : "probe_disabled");
                 return;
             }
+            if (SpenProbe.TV_COMMANDS.equals(key)) return;
             if (checked && Appearance.SYNC.equals(key)) Appearance.takeRemote(this, PhoneLink.playback);
             updatePlayback(targetPlayback());
             refreshTvPad();

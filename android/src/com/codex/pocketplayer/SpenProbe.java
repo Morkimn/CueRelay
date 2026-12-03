@@ -8,33 +8,80 @@ import android.view.KeyEvent;
 
 final class SpenProbe {
     static final String PREFERENCE = "spen-probe";
+    static final String TV_COMMANDS = "spen-tv-commands";
     private static volatile boolean activityResumed;
+
+    enum Command {
+        NONE("", "Без действия", false),
+        SELECT("select", "Выбрать", false), BACK("back", "Назад", false),
+        HOME("home", "Домой", false),
+        LEFT("left", "Влево", false), RIGHT("right", "Вправо", false),
+        UP("up", "Вверх", false), DOWN("down", "Вниз", false),
+        TOGGLE("toggle", "Воспроизвести / пауза", true),
+        PREVIOUS("previous", "Предыдущий трек", true), NEXT("next", "Следующий трек", true);
+
+        final String operation, label;
+        final boolean media;
+
+        Command(String operation, String label, boolean media) {
+            this.operation = operation;
+            this.label = label;
+            this.media = media;
+        }
+    }
+
+    enum Gesture {
+        CLICK("click", "Одиночное нажатие", KeyEvent.KEYCODE_PAGE_UP, Command.SELECT),
+        DOUBLE_CLICK("double_click", "Двойное нажатие", KeyEvent.KEYCODE_PAGE_DOWN, Command.BACK),
+        SWIPE_LEFT("swipe_left", "Взмах влево", KeyEvent.KEYCODE_DPAD_LEFT, Command.LEFT),
+        SWIPE_RIGHT("swipe_right", "Взмах вправо", KeyEvent.KEYCODE_DPAD_RIGHT, Command.RIGHT),
+        SWIPE_UP("swipe_up", "Взмах вверх", KeyEvent.KEYCODE_DPAD_UP, Command.UP),
+        SWIPE_DOWN("swipe_down", "Взмах вниз", KeyEvent.KEYCODE_DPAD_DOWN, Command.DOWN),
+        CIRCLE_CCW("circle_ccw", "Круг против часовой стрелки", KeyEvent.KEYCODE_MOVE_HOME, Command.PREVIOUS),
+        CIRCLE_CW("circle_cw", "Круг по часовой стрелке", KeyEvent.KEYCODE_MOVE_END, Command.NEXT);
+
+        final String slot, label;
+        final int key;
+        final Command defaultCommand;
+
+        Gesture(String slot, String label, int key, Command defaultCommand) {
+            this.slot = slot;
+            this.label = label;
+            this.key = key;
+            this.defaultCommand = defaultCommand;
+        }
+
+        Command command(Context context) {
+            String saved = Pairing.prefs(context).getString("spen-command-" + slot, defaultCommand.name());
+            try { return Command.valueOf(saved); }
+            catch (IllegalArgumentException invalid) { return defaultCommand; }
+        }
+
+        void assign(Context context, Command command) {
+            Pairing.prefs(context).edit().putString("spen-command-" + slot, command.name()).apply();
+        }
+    }
+
+    private static final Gesture[] GESTURES = Gesture.values();
 
     static boolean enabled(Context context) {
         return BuildProfile.DEV && Pairing.prefs(context).getBoolean(PREFERENCE, false);
     }
 
-    static boolean handleAirAction(Context context, KeyEvent key) {
+    static boolean handleAirAction(Context context, KeyEvent key, java.util.function.Consumer<Gesture> received) {
         if (!enabled(context)) return false;
-        String slot;
-        switch (key.getKeyCode()) {
-            case KeyEvent.KEYCODE_PAGE_UP: slot = "click"; break;
-            case KeyEvent.KEYCODE_PAGE_DOWN: slot = "double_click"; break;
-            case KeyEvent.KEYCODE_DPAD_LEFT: slot = "swipe_left"; break;
-            case KeyEvent.KEYCODE_DPAD_RIGHT: slot = "swipe_right"; break;
-            case KeyEvent.KEYCODE_DPAD_UP: slot = "swipe_up"; break;
-            case KeyEvent.KEYCODE_DPAD_DOWN: slot = "swipe_down"; break;
-            case KeyEvent.KEYCODE_MOVE_HOME: slot = "circle_ccw"; break;
-            case KeyEvent.KEYCODE_MOVE_END: slot = "circle_cw"; break;
-            case KeyEvent.KEYCODE_UNKNOWN:
-                if (key.getAction() == KeyEvent.ACTION_DOWN && key.getRepeatCount() == 0)
-                    record(context, "unmapped_key_scan_" + key.getScanCode());
-                return false;
-            default: return false;
+        boolean pressed = key.getAction() == KeyEvent.ACTION_DOWN && key.getRepeatCount() == 0;
+        if (key.getKeyCode() == KeyEvent.KEYCODE_UNKNOWN && pressed)
+            record(context, "unmapped_key_scan_" + key.getScanCode());
+        for (Gesture gesture : GESTURES) {
+            if (gesture.key != key.getKeyCode()) continue;
+            if (pressed) {
+                record(context, "air_slot_" + gesture.slot + "_" + KeyEvent.keyCodeToString(key.getKeyCode()));
+                received.accept(gesture);
+            }
+            return true;
         }
-        if (key.getAction() == KeyEvent.ACTION_DOWN && key.getRepeatCount() == 0)
-            record(context, "air_slot_" + slot + "_" + KeyEvent.keyCodeToString(key.getKeyCode()));
-        return true;
+        return false;
     }
 
     static void activity(Context context, boolean resumed) {
