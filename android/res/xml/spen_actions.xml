@@ -1,14 +1,14 @@
 <remote-actions version="1.2">
-    <action id="click" label="@string/spen_click" priority="1" trigger_key="F1">
+    <action id="click" label="@string/spen_click" priority="1" trigger_key="PAGE_UP">
         <preference name="gesture" value="click"/>
     </action>
-    <action id="double_click" label="@string/spen_double_click" priority="2" trigger_key="F2">
+    <action id="double_click" label="@string/spen_double_click" priority="2" trigger_key="PAGE_DOWN">
         <preference name="gesture" value="double_click"/>
     </action>
-    <action id="swipe_left" label="@string/spen_left" priority="3" trigger_key="F3">
+    <action id="swipe_left" label="@string/spen_left" priority="3" trigger_key="KEYCODE_F3">
         <preference name="gesture" value="swipe_left"/>
     </action>
-    <action id="swipe_right" label="@string/spen_right" priority="4" trigger_key="F4">
+    <action id="swipe_right" label="@string/spen_right" priority="4" trigger_key="KEYCODE_F4">
         <preference name="gesture" value="swipe_right"/>
     </action>
     <action id="swipe_up" label="@string/spen_up" priority="5" trigger_key="F5">
