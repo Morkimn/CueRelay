@@ -287,3 +287,4 @@ Windows не смогла сохранить привязку. Проверь д
 Устройства|Devices
 Нет привязанных устройств|No paired devices
 Отправить журнал|Share log
+Тест Air Actions записывает события в журнал диагностики.|The Air Actions test records events in the diagnostics log.

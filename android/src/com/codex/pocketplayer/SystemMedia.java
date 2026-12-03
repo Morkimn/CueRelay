@@ -27,7 +27,13 @@ final class SystemMedia implements AutoCloseable {
         session.setExtras(slots);
         session.setPlaybackToRemote(new VolumeProvider(VolumeProvider.VOLUME_CONTROL_FIXED, 1, 1) { });
         session.setCallback(new MediaSession.Callback() {
+            @Override public boolean onMediaButtonEvent(Intent intent) {
+                if (SpenProbe.enabled(context)) SpenProbe.mediaButton(context, intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT));
+                return super.onMediaButtonEvent(intent);
+            }
+
             private void send(String action) {
+                SpenProbe.transport(context, action);
                 if (current != null) command.accept(action, current.id);
             }
             @Override public void onPlay() { send("play"); }

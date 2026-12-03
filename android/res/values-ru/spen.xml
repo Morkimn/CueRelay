@@ -1,0 +1,10 @@
+<resources>
+    <string name="spen_click">Одиночное нажатие</string>
+    <string name="spen_double_click">Двойное нажатие</string>
+    <string name="spen_left">Взмах влево</string>
+    <string name="spen_right">Взмах вправо</string>
+    <string name="spen_up">Взмах вверх</string>
+    <string name="spen_down">Взмах вниз</string>
+    <string name="spen_ccw">Круг против часовой стрелки</string>
+    <string name="spen_cw">Круг по часовой стрелке</string>
+</resources>

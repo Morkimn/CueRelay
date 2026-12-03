@@ -1,0 +1,26 @@
+<remote-actions version="1.2">
+    <action id="click" label="@string/spen_click" priority="1" trigger_key="F1">
+        <preference name="gesture" value="click"/>
+    </action>
+    <action id="double_click" label="@string/spen_double_click" priority="2" trigger_key="F2">
+        <preference name="gesture" value="double_click"/>
+    </action>
+    <action id="swipe_left" label="@string/spen_left" priority="3" trigger_key="F3">
+        <preference name="gesture" value="swipe_left"/>
+    </action>
+    <action id="swipe_right" label="@string/spen_right" priority="4" trigger_key="F4">
+        <preference name="gesture" value="swipe_right"/>
+    </action>
+    <action id="swipe_up" label="@string/spen_up" priority="5" trigger_key="F5">
+        <preference name="gesture" value="swipe_up"/>
+    </action>
+    <action id="swipe_down" label="@string/spen_down" priority="6" trigger_key="F6">
+        <preference name="gesture" value="swipe_down"/>
+    </action>
+    <action id="circle_ccw" label="@string/spen_ccw" priority="7" trigger_key="F7">
+        <preference name="gesture" value="circle_ccw"/>
+    </action>
+    <action id="circle_cw" label="@string/spen_cw" priority="8" trigger_key="F8">
+        <preference name="gesture" value="circle_cw"/>
+    </action>
+</remote-actions>

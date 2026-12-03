@@ -24,6 +24,7 @@
     <application android:label="CueRelay" android:icon="@drawable/ic_app" android:allowBackup="false"
         android:usesCleartextTraffic="false" android:theme="@style/TempoTheme">
         <activity android:name=".MainActivity" android:exported="true">
+            <!-- DEV_S_PEN_REMOTE_ACTIONS -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>

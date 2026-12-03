@@ -31,7 +31,14 @@ if ($Mode -eq 'Dev') {
     $title = 'CueRelay Dev'
     $alias = 'cuerelay-local-dev'
     $Keystore = Join-Path $build 'dev-signing.p12'
+    $penActions = @'
+<intent-filter>
+                <action android:name="com.samsung.android.support.REMOTE_ACTION"/>
+            </intent-filter>
+            <meta-data android:name="com.samsung.android.support.REMOTE_ACTION" android:resource="@xml/spen_actions"/>
+'@
     $manifestXml = (Get-Content -LiteralPath $manifest -Raw).Replace('package="com.codex.pocketplayer"', 'package="com.codex.pocketplayer.dev"').
+        Replace('<!-- DEV_S_PEN_REMOTE_ACTIONS -->', $penActions).
         Replace('android:authorities="com.codex.pocketplayer.files"', 'android:authorities="com.codex.pocketplayer.dev.files"').
         Replace('android:name=".', 'android:name="com.codex.pocketplayer.').Replace('android:label="CueRelay', 'android:label="CueRelay Dev')
     $manifest = Join-Path $build 'AndroidManifest.xml'

@@ -142,6 +142,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onResume() {
         super.onResume();
+        if (BuildProfile.DEV) SpenProbe.activity(this, true);
         tv.polling(tvMode);
         if (!BuildProfile.DEV && android.os.SystemClock.elapsedRealtime() >= nextUpdateCheck) checkUpdates();
         if (PhoneLink.connection(this) != null) {
@@ -152,6 +153,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onPause() {
+        if (BuildProfile.DEV) SpenProbe.activity(this, false);
         tv.polling(false);
         if (pageDrag != null) completeDrag(pageDrag);
         dismissVolume();
@@ -222,6 +224,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (SpenProbe.handleAirAction(this, event)) return true;
         int key = event.getKeyCode();
         if (key != KeyEvent.KEYCODE_VOLUME_UP && key != KeyEvent.KEYCODE_VOLUME_DOWN)
             return super.dispatchKeyEvent(event);
@@ -1325,6 +1328,11 @@ public final class MainActivity extends Activity {
             section(list, tr("Плеер"));
             settingSwitch(settingsGroup(list), R.drawable.ic_tv, tr("Показывать кнопки навигации"), "tv-navigation-pad",
                 Pairing.prefs(this).getBoolean("tv-navigation-pad", true));
+            if (BuildProfile.DEV) {
+                settingSwitch(settingsGroup(list), R.drawable.ic_settings, "S Pen Remote", SpenProbe.PREFERENCE, SpenProbe.enabled(this));
+                gap(list, 8);
+                list.addView(label(tr("Тест Air Actions записывает события в журнал диагностики."), 14, dim, false));
+            }
         }, this::closePanel);
     }
 
@@ -1681,6 +1689,10 @@ public final class MainActivity extends Activity {
         control.setChecked(value);
         control.setOnCheckedChangeListener((view, checked) -> {
             Pairing.prefs(this).edit().putBoolean(key, checked).apply();
+            if (SpenProbe.PREFERENCE.equals(key)) {
+                SpenProbe.record(this, checked ? "probe_enabled" : "probe_disabled");
+                return;
+            }
             if (checked && Appearance.SYNC.equals(key)) Appearance.takeRemote(this, PhoneLink.playback);
             updatePlayback(targetPlayback());
             refreshTvPad();

@@ -1,0 +1,10 @@
+<resources>
+    <string name="spen_click">Single press probe</string>
+    <string name="spen_double_click">Double press probe</string>
+    <string name="spen_left">Swipe left probe</string>
+    <string name="spen_right">Swipe right probe</string>
+    <string name="spen_up">Swipe up probe</string>
+    <string name="spen_down">Swipe down probe</string>
+    <string name="spen_ccw">Counterclockwise circle probe</string>
+    <string name="spen_cw">Clockwise circle probe</string>
+</resources>
