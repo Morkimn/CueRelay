@@ -5,22 +5,22 @@
     <action id="double_click" label="@string/spen_double_click" priority="2" trigger_key="PAGE_DOWN">
         <preference name="gesture" value="double_click"/>
     </action>
-    <action id="swipe_left" label="@string/spen_left" priority="3" trigger_key="KEYCODE_F3">
+    <action id="swipe_left" label="@string/spen_left" priority="3" trigger_key="DPAD_LEFT">
         <preference name="gesture" value="swipe_left"/>
     </action>
-    <action id="swipe_right" label="@string/spen_right" priority="4" trigger_key="KEYCODE_F4">
+    <action id="swipe_right" label="@string/spen_right" priority="4" trigger_key="DPAD_RIGHT">
         <preference name="gesture" value="swipe_right"/>
     </action>
-    <action id="swipe_up" label="@string/spen_up" priority="5" trigger_key="F5">
+    <action id="swipe_up" label="@string/spen_up" priority="5" trigger_key="DPAD_UP">
         <preference name="gesture" value="swipe_up"/>
     </action>
-    <action id="swipe_down" label="@string/spen_down" priority="6" trigger_key="F6">
+    <action id="swipe_down" label="@string/spen_down" priority="6" trigger_key="DPAD_DOWN">
         <preference name="gesture" value="swipe_down"/>
     </action>
-    <action id="circle_ccw" label="@string/spen_ccw" priority="7" trigger_key="F7">
+    <action id="circle_ccw" label="@string/spen_ccw" priority="7" trigger_key="MOVE_HOME">
         <preference name="gesture" value="circle_ccw"/>
     </action>
-    <action id="circle_cw" label="@string/spen_cw" priority="8" trigger_key="F8">
+    <action id="circle_cw" label="@string/spen_cw" priority="8" trigger_key="MOVE_END">
         <preference name="gesture" value="circle_cw"/>
     </action>
 </remote-actions>

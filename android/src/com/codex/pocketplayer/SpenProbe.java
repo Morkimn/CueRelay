@@ -20,12 +20,12 @@ final class SpenProbe {
         switch (key.getKeyCode()) {
             case KeyEvent.KEYCODE_PAGE_UP: slot = "click"; break;
             case KeyEvent.KEYCODE_PAGE_DOWN: slot = "double_click"; break;
-            case KeyEvent.KEYCODE_F3: slot = "swipe_left"; break;
-            case KeyEvent.KEYCODE_F4: slot = "swipe_right"; break;
-            case KeyEvent.KEYCODE_F5: slot = "swipe_up"; break;
-            case KeyEvent.KEYCODE_F6: slot = "swipe_down"; break;
-            case KeyEvent.KEYCODE_F7: slot = "circle_ccw"; break;
-            case KeyEvent.KEYCODE_F8: slot = "circle_cw"; break;
+            case KeyEvent.KEYCODE_DPAD_LEFT: slot = "swipe_left"; break;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: slot = "swipe_right"; break;
+            case KeyEvent.KEYCODE_DPAD_UP: slot = "swipe_up"; break;
+            case KeyEvent.KEYCODE_DPAD_DOWN: slot = "swipe_down"; break;
+            case KeyEvent.KEYCODE_MOVE_HOME: slot = "circle_ccw"; break;
+            case KeyEvent.KEYCODE_MOVE_END: slot = "circle_cw"; break;
             case KeyEvent.KEYCODE_UNKNOWN:
                 if (key.getAction() == KeyEvent.ACTION_DOWN && key.getRepeatCount() == 0)
                     record(context, "unmapped_key_scan_" + key.getScanCode());
