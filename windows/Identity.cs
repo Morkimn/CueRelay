@@ -27,9 +27,7 @@ internal sealed class Identity : IDisposable
         this.clock = clock;
         Directory.CreateDirectory(directory);
         preferencesFile = Path.Combine(directory, "preferences.json");
-        preferences = File.Exists(preferencesFile)
-            ? JsonSerializer.Deserialize<Preferences>(File.ReadAllText(preferencesFile)) ?? new()
-            : new();
+        preferences = LoadPreferences(preferencesFile);
         Certificate = LoadCertificate();
         Fingerprint = Convert.ToHexString(SHA256.HashData(Certificate.RawData)).ToLowerInvariant();
     }
@@ -222,6 +220,20 @@ internal sealed class Identity : IDisposable
         }
     }
 
+    private static Preferences LoadPreferences(string path)
+    {
+        if (!File.Exists(path)) return new();
+        try
+        {
+            return JsonSerializer.Deserialize<Preferences>(File.ReadAllText(path)) ?? new();
+        }
+        catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException)
+        {
+            Diagnostics.Record("identity", "preferences_corrupt", error);
+            return new();
+        }
+    }
+
     private void Save(Preferences value)
     {
         var temporary = preferencesFile + ".tmp";
@@ -251,7 +263,7 @@ internal sealed class Identity : IDisposable
         {
             var temporary = path + ".tmp";
             File.WriteAllBytes(temporary, ProtectedData.Protect(bytes, null, DataProtectionScope.CurrentUser));
-            File.Move(temporary, path);
+            File.Move(temporary, path, overwrite: true);
             return X509CertificateLoader.LoadPkcs12(bytes, "", X509KeyStorageFlags.UserKeySet);
         }
         finally { CryptographicOperations.ZeroMemory(bytes); }

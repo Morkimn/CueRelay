@@ -67,15 +67,14 @@ public final class MainActivity extends Activity {
     private enum SettingsSheet { MAIN, APPEARANCE }
 
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
-    private final ExecutorService updatesExecutor = Executors.newSingleThreadExecutor();
-    private ReleaseUpdates.Release availableUpdate;
+    private MediaTarget pcTarget, tvTarget;
+    private PairingController pairingController;
+    private UpdateController updates;
+    private UiKit kit;
     private Button updateNotice, checkUpdateButton, installUpdateButton;
     private TextView updateDetails;
     private Dialog updateSheet;
-    private String updateStatus = "", logExport;
-    private long nextUpdateCheck;
-    private boolean checkingUpdates, installingUpdate;
+    private String logExport;
     private LinearLayout content, sourcesGrid;
     private TextView status, title, sourceLabel;
     private ScrollView pageScroll;
@@ -107,7 +106,7 @@ public final class MainActivity extends Activity {
     private LinearLayout timelinePanel;
     private TextView elapsed, duration;
     private Playback.Source seeking;
-    private boolean dark, paired, pairing;
+    private boolean dark, paired;
     private int background, panel, raised, text, dim, accent, onAccent;
     private String renderedTheme;
     private String renderedAccent;
@@ -116,15 +115,12 @@ public final class MainActivity extends Activity {
     private Dialog sheet;
     private FrameLayout activitySurface, sheetSurface;
     private SettingsSheet settingsSheet;
-    private PairFlow activePair;
     private Dialog pairDialog;
     private Point tapOrigin, appearanceOrigin;
     private final Runnable sendVolume = () -> {
         Playback state = targetPlayback();
-        if (state != null && state.volume >= 0 && pendingVolume >= 0) {
-            if (tvMode) tv.send("volume", null, pendingVolume);
-            else PhoneLink.start(this, "volume", Integer.toString(pendingVolume));
-        }
+        if (state != null && state.volume >= 0 && pendingVolume >= 0)
+            activeTarget().sendVolume(pendingVolume);
     };
     private final Runnable ticker = new Runnable() {
         @Override public void run() { refresh(); ui.postDelayed(this, 130); }
@@ -135,7 +131,35 @@ public final class MainActivity extends Activity {
         regularFont = getResources().getFont(R.font.google_sans_regular);
         mediumFont = getResources().getFont(R.font.google_sans_medium);
         boldFont = getResources().getFont(R.font.google_sans_bold);
+        kit = new UiKit(this, regularFont, mediumFont);
         tv = new TvController(this, ui);
+        pcTarget = new MediaTarget.Pc(this);
+        tvTarget = new MediaTarget.Tv(tv);
+        updates = new UpdateController(this, ui, () -> {
+            if (isDestroyed() || isFinishing()) return;
+            paintUpdateNotice();
+            refreshUpdatePanel();
+        });
+        pairingController = new PairingController(this, ui, new PairingController.Listener() {
+            @Override public void onPairingStarted() { updatePlayback(null); }
+            @Override public void onVerificationReady(String computer, String checkCode, Runnable onUserConfirmed) {
+                pairSheet(computer, checkCode, () -> {
+                    pairSheet(computer, checkCode, null);
+                    onUserConfirmed.run();
+                });
+            }
+            @Override public void onPairingSucceeded() {
+                render(null);
+                if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED)
+                    requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 12);
+            }
+            @Override public void onPairingFailed(String message) { pairMessage(message); }
+            @Override public void onPairingCancelled() {
+                if (pairDialog != null) { pairDialog.dismiss(); pairDialog = null; }
+                updatePlayback(targetPlayback());
+            }
+        });
         Diagnostics.record(this, "app", "started", null);
         render(null);
     }
@@ -144,7 +168,7 @@ public final class MainActivity extends Activity {
         super.onResume();
         if (BuildProfile.DEV) SpenProbe.activity(this, true);
         tv.polling(tvMode);
-        if (!BuildProfile.DEV && android.os.SystemClock.elapsedRealtime() >= nextUpdateCheck) checkUpdates();
+        updates.checkIfDue();
         if (PhoneLink.connection(this) != null) {
             PhoneLink.start(this, page == Page.SETTINGS ? "phone-settings" : "refresh", null);
             if (page == Page.SETTINGS && sheet == null) render(null);
@@ -166,10 +190,9 @@ public final class MainActivity extends Activity {
     @Override public void onDestroy() {
         if (sheet != null) sheet.dismiss();
         if (pairDialog != null) pairDialog.dismiss();
-        if (activePair != null) activePair.cancelled = true;
-        executor.shutdownNow();
-        updatesExecutor.shutdownNow();
-        tv.close();
+        if (pairingController != null) pairingController.close();
+        if (updates != null) updates.close();
+        if (tv != null) tv.close();
         super.onDestroy();
     }
 
@@ -202,7 +225,8 @@ public final class MainActivity extends Activity {
         refreshTvPad();
     }
 
-    private Playback targetPlayback() { return tvMode ? tv.playback : PhoneLink.playback; }
+    private MediaTarget activeTarget() { return tvMode ? tvTarget : pcTarget; }
+    private Playback targetPlayback() { return activeTarget().playback(); }
 
     private void switchTarget() {
         tvMode = !tvMode;
@@ -416,6 +440,7 @@ public final class MainActivity extends Activity {
         dim = colors.dim;
         accent = colors.accent;
         onAccent = colors.onAccent;
+        kit.applyTheme(dark, colors);
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(background);
@@ -1070,8 +1095,7 @@ public final class MainActivity extends Activity {
         if (current == null || !source.id.equals(current.id) || !source.title.equals(current.title) ||
             current.timeline == null || !current.timeline.canSeek) return;
         long position = current.timeline.target(progress / 1000.0);
-        if (tvMode) tv.send("seek", current, position);
-        else PhoneLink.start(this, "seek", current.id + ":" + position);
+        activeTarget().sendSeek(current, position);
     }
 
     private void refreshTimeline(Playback.Source active) {
@@ -1087,16 +1111,11 @@ public final class MainActivity extends Activity {
         duration.setText(formatTime(timeline.duration));
     }
 
-    private static String formatTime(long ms) {
-        long seconds = ms / 1000;
-        return seconds >= 3600 ? String.format(java.util.Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
-            : String.format(java.util.Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60);
-    }
 
     private void updatePlayback(Playback value) {
         last = value;
         if (!paired && !tvMode && page == Page.PLAYER) {
-            status.setText(pairing ? tr("Подключаемся…") : tr("ПК не подключён"));
+            status.setText(pairingController.isPairing() ? tr("Подключаемся…") : tr("ПК не подключён"));
             return;
         }
         connectionStatus(value);
@@ -1144,12 +1163,7 @@ public final class MainActivity extends Activity {
     }
 
     private void connectionStatus(Playback value) {
-        Pairing connection = tvMode ? tv.paired : PhoneLink.connection(this);
-        String computer = connection == null ? "" : connection.name;
-        String state = tvMode && "permission".equals(tv.status) ? tr("Нет доступа к плеерам") :
-            !tvMode && pairing ? tr("Подключаемся…") : value != null ? tr("Подключён") :
-            (!tvMode ? PhoneLink.accessDenied : "unauthorized".equals(tv.status)) ? tr("Нужна новая привязка") : tr("Нет связи");
-        String caption = state + (computer.isEmpty() || tvMode ? "" : " · " + computer);
+        String caption = activeTarget().connectionStatusText(this, value, pairingController.isPairing());
         if (!caption.contentEquals(status.getText())) status.setText(caption);
     }
 
@@ -1166,18 +1180,15 @@ public final class MainActivity extends Activity {
     private void action(String command) {
         Playback now = targetPlayback();
         if (now == null) {
-            if (tvMode) { if (tv.paired == null) tvSettings(); else tv.refresh(); }
-            else PhoneLink.start(this, "refresh", null);
-        }
-        else if (now.selected != null) {
+            activeTarget().refreshOrConfigure(this::tvSettings);
+        } else if (now.selected != null) {
             if ("toggle".equals(command)) {
                 showPlayIcon(toggle.getDisplayedChild() == 1 ? 0 : 1);
                 ui.postDelayed(() -> {
                     if (page == Page.PLAYER && targetPlayback() == now) updatePlayback(now);
                 }, 550);
             }
-            if (tvMode) tv.send(command, now.selected, 0);
-            else PhoneLink.start(this, command, now.selected.id);
+            activeTarget().sendCommand(command, now.selected);
         }
     }
 
@@ -1186,7 +1197,7 @@ public final class MainActivity extends Activity {
     }
 
     private void renderSources(Playback state) {
-        String selected = tvMode ? tv.selected : Pairing.prefs(this).getString("source", "");
+        String selected = activeTarget().selectedSourceId();
         StringBuilder signature = new StringBuilder(selected).append(state == null ? "|offline" : "|online");
         if (state != null) for (Playback.Source source : state.sources)
             signature.append('|').append(source.id).append('|').append(source.displayTitle());
@@ -1199,7 +1210,7 @@ public final class MainActivity extends Activity {
             return;
         }
         LinearLayout automatic = settingsGroup(sourcesGrid);
-        menuRow(automatic, R.drawable.ic_auto, tr("Автовыбор"), tr(tvMode ? "Текущая сессия телевизора" : "Текущая сессия Windows"),
+        menuRow(automatic, R.drawable.ic_auto, tr("Автовыбор"), activeTarget().autoSelectSubtitle(this),
             selected.isEmpty() || state.sources.stream().noneMatch(source -> source.id.equals(selected)), () -> selectSource(""));
         gap(sourcesGrid, 15);
         for (int i = 0; i < state.sources.size(); i += 2) {
@@ -1238,8 +1249,7 @@ public final class MainActivity extends Activity {
     }
 
     private void selectSource(String id) {
-        if (tvMode) tv.select(id);
-        else if (PhoneLink.playback != null) PhoneLink.start(this, "source", id);
+        activeTarget().selectSource(id);
         closePanel();
     }
 
@@ -1421,41 +1431,9 @@ public final class MainActivity extends Activity {
     }
 
     private void paintUpdateNotice() {
-        updateNotice.setVisibility(availableUpdate == null ? View.GONE : View.VISIBLE);
-        if (availableUpdate != null) updateNotice.setText(tr("Доступно обновление ") + availableUpdate.version);
-    }
-
-    private void checkUpdates() {
-        if (checkingUpdates || installingUpdate) return;
-        checkingUpdates = true;
-        nextUpdateCheck = android.os.SystemClock.elapsedRealtime() + 6L * 60 * 60 * 1000;
-        updateStatus = tr("Проверяем GitHub…");
-        refreshUpdatePanel();
-        updatesExecutor.execute(() -> {
-            ReleaseUpdates.Release release = null;
-            String status = "";
-            boolean checked = false;
-            try {
-                release = ReleaseUpdates.check(this);
-                checked = true;
-                if (release == null) status = tr("Версия актуальна");
-                Diagnostics.record(this, "updates", release == null ? "up_to_date" : "update_available", null);
-            } catch (Exception error) {
-                status = tr("Не удалось проверить обновления. Попробуй позже.");
-                Diagnostics.record(this, "updates", "check_failed", error);
-            }
-            ReleaseUpdates.Release result = release;
-            String message = status;
-            boolean succeeded = checked;
-            ui.post(() -> {
-                if (isDestroyed() || isFinishing()) return;
-                checkingUpdates = false;
-                if (succeeded) availableUpdate = result;
-                updateStatus = message;
-                paintUpdateNotice();
-                refreshUpdatePanel();
-            });
-        });
+        ReleaseUpdates.Release release = updates.available();
+        updateNotice.setVisibility(release == null ? View.GONE : View.VISIBLE);
+        if (release != null) updateNotice.setText(tr("Доступно обновление ") + release.version);
     }
 
     private void refreshUpdatePanel() {
@@ -1463,12 +1441,13 @@ public final class MainActivity extends Activity {
     }
 
     private void paintUpdatePanel() {
-        ReleaseUpdates.Release release = availableUpdate;
-        updateDetails.setText(!updateStatus.isEmpty() ? updateStatus :
+        ReleaseUpdates.Release release = updates.available();
+        String statusText = updates.status();
+        updateDetails.setText(!statusText.isEmpty() ? statusText :
             release == null ? tr("Проверка через GitHub Releases") : tr("Доступна версия ") + release.version);
-        updateDetails.setTextColor(release != null && updateStatus.isEmpty() ? accent : dim);
-        enabled(checkUpdateButton, !checkingUpdates && !installingUpdate);
-        enabled(installUpdateButton, !checkingUpdates && !installingUpdate);
+        updateDetails.setTextColor(release != null && statusText.isEmpty() ? accent : dim);
+        enabled(checkUpdateButton, !updates.isBusy());
+        enabled(installUpdateButton, !updates.isBusy());
         installUpdateButton.setVisibility(release == null ? View.GONE : View.VISIBLE);
     }
 
@@ -1500,12 +1479,13 @@ public final class MainActivity extends Activity {
             body.addView(summary);
             gap(body, 12);
             installUpdateButton = button(tr("Скачать и установить"), true, () -> {
-                if (availableUpdate != null) installUpdate(availableUpdate);
+                ReleaseUpdates.Release release = updates.available();
+                if (release != null) installUpdate(release);
             });
             LinearLayout.LayoutParams installSize = full(49);
             installSize.bottomMargin = dp(6);
             body.addView(installUpdateButton, installSize);
-            checkUpdateButton = button(tr("Проверить обновления"), false, this::checkUpdates);
+            checkUpdateButton = button(tr("Проверить обновления"), false, () -> updates.check());
             LinearLayout.LayoutParams checkSize = full(46);
             checkSize.bottomMargin = dp(SHEET_SIDE_INSET - SHEET_BOTTOM_INSET);
             body.addView(checkUpdateButton, checkSize);
@@ -1515,35 +1495,9 @@ public final class MainActivity extends Activity {
     }
 
     private void installUpdate(ReleaseUpdates.Release release) {
-        if (!getPackageManager().canRequestPackageInstalls()) {
-            updateStatus = tr("Разреши установку для CueRelay в Android, затем снова нажми «Скачать и установить».");
-            refreshUpdatePanel();
+        updates.install(release, this::startActivity, () ->
             startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
-                .setData(android.net.Uri.parse("package:" + getPackageName())));
-            return;
-        }
-        installingUpdate = true;
-        updateStatus = tr("Загружаем и проверяем APK…");
-        refreshUpdatePanel();
-        updatesExecutor.execute(() -> {
-            Intent installer = null;
-            try { installer = ReleaseUpdates.downloadInstaller(this, release); }
-            catch (Exception error) { Diagnostics.record(this, "updates", "download_failed", error); }
-            Intent verified = installer;
-            ui.post(() -> {
-                if (isDestroyed() || isFinishing()) return;
-                installingUpdate = false;
-                updateStatus = tr("Не удалось подготовить обновление.");
-                if (verified != null) {
-                    try {
-                        startActivity(verified);
-                        updateStatus = tr("Подтверди установку в Android.");
-                        Diagnostics.record(this, "updates", "installer_started", null);
-                    } catch (RuntimeException error) { Diagnostics.record(this, "updates", "installer_failed", error); }
-                }
-                refreshUpdatePanel();
-            });
-        });
+                .setData(android.net.Uri.parse("package:" + getPackageName()))));
     }
 
     private void diagnosticsPanel() {
@@ -2032,7 +1986,7 @@ public final class MainActivity extends Activity {
     private void closePanel() { if (sheet != null) sheet.dismiss(); }
 
     private void requestScan() {
-        if (pairing) return;
+        if (pairingController.isPairing()) return;
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openScanner();
         else requestPermissions(new String[] { Manifest.permission.CAMERA }, CAMERA);
     }
@@ -2080,7 +2034,7 @@ public final class MainActivity extends Activity {
     }
 
     private void pasteCode() {
-        if (pairing) return;
+        if (pairingController.isPairing()) return;
         panel(tr("Код привязки"), list -> {
             EditText field = inputField(tr("Вставь код из CueRelay на ПК"));
             field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
@@ -2122,54 +2076,12 @@ public final class MainActivity extends Activity {
     }
 
     private void pair(String code) {
-        if (pairing) return;
-        final Pairing invitation;
-        try { invitation = Pairing.fromQr(code); }
-        catch (IllegalArgumentException error) { pairMessage(tr("Открой новый QR-код в обновлённом CueRelay на Windows.")); return; }
+        if (pairingController.isPairing()) return;
         closePanel();
-        PairFlow flow = new PairFlow(invitation);
-        activePair = flow;
-        pairing = true;
-        Diagnostics.record(this, "pairing", "invite_scanned", null);
-        updatePlayback(null);
-        executor.execute(() -> {
-            try {
-                DeskClient client = new DeskClient(invitation);
-                JSONObject body = new JSONObject().put("code", invitation.secret).put("id", flow.id)
-                    .put("device", PhoneMedia.deviceName(this));
-                for (String address : invitation.addresses) {
-                    if (flow.cancelled) return;
-                    try {
-                        JSONObject answer = client.json(address, "/pair/request", body, false, 2200);
-                        String check = answer.getString("check");
-                        if (!check.matches("[0-9]{6}")) throw new java.io.IOException();
-                        ui.post(() -> confirmPair(flow, client, address, answer.optString("computer"), check));
-                        return;
-                    } catch (DeskClient.Status status) {
-                        Diagnostics.record(this, "pairing", status.code == 403 ? "invitation_rejected" : "http_error", status);
-                        if (status.code == 403) { pairFailed(flow, tr("Этот QR-код больше не действует. Обнови его на ПК.")); return; }
-                    } catch (javax.net.ssl.SSLException error) {
-                        Diagnostics.record(this, "pairing", "tls_failed", error);
-                    } catch (java.net.SocketTimeoutException error) {
-                        Diagnostics.record(this, "pairing", "peer_timeout", error);
-                    } catch (Exception error) {
-                        Diagnostics.record(this, "pairing", "peer_request_failed", error);
-                    }
-                }
-                pairFailed(flow, tr("Не удалось связаться с ПК. Проверь, что CueRelay установлен и запущен на ПК, а телефон подключён к основной сети Wi-Fi. Затем обнови QR-код."));
-            } catch (Exception ignored) { pairFailed(flow, tr("Не удалось создать защищённое подключение.")); }
-        });
+        pairingController.start(code);
     }
 
-    private void confirmPair(PairFlow flow, DeskClient client, String address, String computer, String check) {
-        if (!isCurrentPair(flow)) return;
-        pairSheet(flow, computer, check, () -> {
-            pairSheet(flow, computer, check, null);
-            executor.execute(() -> waitForPair(flow, client, address));
-        });
-    }
-
-    private void pairSheet(PairFlow flow, String computer, String code, Runnable confirm) {
+    private void pairSheet(String computer, String code, Runnable confirm) {
         boolean checking = confirm != null;
         panel(checking ? tr("Это твой компьютер?") : tr("Подтверди на ПК"), list -> {
             list.addView(deviceCard(computer, R.drawable.ic_logo));
@@ -2197,8 +2109,8 @@ public final class MainActivity extends Activity {
                 list.addView(button(tr("Код совпадает"), true, confirm), full(49));
                 gap(list, 5);
             }
-            list.addView(button(checking ? tr("Это не мой ПК") : tr("Отмена"), false, () -> cancelPair(flow)), full(46));
-        }, () -> cancelPair(flow));
+            list.addView(button(checking ? tr("Это не мой ПК") : tr("Отмена"), false, () -> pairingController.cancel()), full(46));
+        }, () -> pairingController.cancel());
         pairDialog = sheet;
     }
 
@@ -2217,104 +2129,6 @@ public final class MainActivity extends Activity {
         machine.addView(deviceName, new LinearLayout.LayoutParams(0, -2, 1));
         return machine;
     }
-
-    private void waitForPair(PairFlow flow, DeskClient client, String address) {
-        long deadline = android.os.SystemClock.elapsedRealtime() + 180_000;
-        java.util.List<String> addresses = new java.util.ArrayList<>(flow.invitation.addresses);
-        addresses.remove(address);
-        addresses.add(0, address);
-        boolean reachedPc = false;
-        try {
-            JSONObject request = new JSONObject().put("id", flow.id);
-            while (!flow.cancelled && android.os.SystemClock.elapsedRealtime() < deadline) {
-                JSONObject answer = null;
-                String respondingAddress = null;
-                for (String peer : addresses) {
-                    if (flow.cancelled || android.os.SystemClock.elapsedRealtime() >= deadline) break;
-                    try {
-                        answer = client.json(peer, "/pair/result", request, false, 2500);
-                        respondingAddress = peer;
-                        break;
-                    } catch (DeskClient.Status error) {
-                        if (error.code == 403) {
-                            pairFailed(flow, tr("Запрос закрыт или истёк. Открой новый QR-код."));
-                            return;
-                        }
-                    } catch (java.io.IOException ignored) {
-                        // The QR can contain several LAN addresses for the same pinned computer.
-                    }
-                }
-                if (respondingAddress != null) {
-                    reachedPc = true;
-                    addresses.remove(respondingAddress);
-                    addresses.add(0, respondingAddress);
-                }
-                if (answer != null && "denied".equals(answer.optString("status"))) {
-                    pairFailed(flow, tr("Запрос отклонён на компьютере."));
-                    return;
-                }
-                if (answer != null && "approved".equals(answer.optString("status"))) {
-                    Pairing invitation = flow.invitation;
-                    Pairing saved = new Pairing(invitation.fingerprint, invitation.addresses, invitation.port,
-                        answer.getString("token"), answer.getString("computer"));
-                    if (!saved.secret.matches("[A-Za-z0-9_-]{43}")) throw new java.io.IOException();
-                    synchronized (flow) {
-                        if (flow.cancelled) return;
-                        Pairing previous = PhoneLink.connection(this);
-                        boolean differentComputer = previous == null || !previous.fingerprint.equals(saved.fingerprint);
-                        try {
-                            saved.save(this, answer.getString("theme"), answer.optString("accent", "green"), differentComputer,
-                                answer.optBoolean("syncAppearance", true));
-                        } catch (Exception error) {
-                            pairFailed(flow, tr("Не удалось сохранить защищённую привязку на телефоне. Разблокируй телефон и попробуй снова."));
-                            return;
-                        }
-                        saved.rememberAddress(this, respondingAddress);
-                        PhoneLink.setConnection(this, saved);
-                        flow.saved = true;
-                        Diagnostics.record(this, "pairing", "credentials_saved", null);
-                    }
-                    ui.post(() -> {
-                        if (!isCurrentPair(flow)) return;
-                        cancelPair(flow);
-                        render(null);
-                        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                            != PackageManager.PERMISSION_GRANTED)
-                            requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 12);
-                    });
-                    return;
-                }
-                Thread.sleep(800);
-            }
-            if (!flow.cancelled) pairFailed(flow, reachedPc ? tr("Время подтверждения истекло. Открой новый QR-код.") :
-                tr("Во время подтверждения телефон потерял связь с компьютером. Проверь локальную сеть и открой новый QR-код."));
-        } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
-        catch (Exception error) { pairFailed(flow, tr("Не удалось завершить привязку.")); }
-    }
-
-    private boolean isCurrentPair(PairFlow flow) {
-        return activePair == flow && !flow.cancelled && !isFinishing() && !isDestroyed();
-    }
-
-    private void cancelPair(PairFlow flow) {
-        if (activePair != flow) return;
-        synchronized (flow) { flow.cancelled = true; }
-        activePair = null;
-        if (pairDialog != null) { pairDialog.dismiss(); pairDialog = null; }
-        pairing = false;
-        updatePlayback(targetPlayback());
-        if (flow.saved) PhoneLink.start(this, "refresh", null);
-    }
-
-    private void pairFailed(PairFlow flow, String message) {
-        Diagnostics.record(this, "pairing", "failed", null);
-        ui.post(() -> {
-            if (!isCurrentPair(flow)) return;
-            cancelPair(flow);
-            pairMessage(message);
-        });
-    }
-
     private void pairMessage(String message) {
         panel(tr("Привязка не завершена"), list -> {
             list.addView(label(message, 16, dim, false));
@@ -2323,13 +2137,6 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private static final class PairFlow {
-        final Pairing invitation;
-        final String id = java.util.UUID.randomUUID().toString().replace("-", "");
-        volatile boolean cancelled;
-        boolean saved;
-        PairFlow(Pairing invitation) { this.invitation = invitation; }
-    }
 
     private void forget() {
         Pairing connection = PhoneLink.connection(this);
@@ -2360,86 +2167,20 @@ public final class MainActivity extends Activity {
         }, returnToAppearance ? this::appearanceSettings : null);
     }
     private String tr(String value) { return UiText.text(this, value); }
-    private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
-    private LinearLayout column() { LinearLayout view = new LinearLayout(this); view.setOrientation(LinearLayout.VERTICAL); return view; }
-    private LinearLayout row() { LinearLayout view = new LinearLayout(this); view.setGravity(Gravity.CENTER_VERTICAL); return view; }
-    private void gap(LinearLayout container, int size) { container.addView(new View(this), full(size)); }
-    private LinearLayout.LayoutParams full(int height) { return new LinearLayout.LayoutParams(-1, dp(height)); }
-    private LinearLayout card(LinearLayout parent) {
-        LinearLayout card = column();
-        card.setBackground(shape(panel, 29));
-        card.setPadding(dp(18), dp(19), dp(18), dp(18));
-        parent.addView(card);
-        return card;
-    }
-    private TextView label(String value, int size, int color, boolean bold) {
-        TextView view = new TextView(this);
-        view.setText(value);
-        view.setTextSize(size);
-        view.setTextColor(color);
-        view.setTypeface(bold ? mediumFont : regularFont);
-        return view;
-    }
-    private ImageView icon(int resource, String description, int tint, int padding) {
-        ImageView view = new ImageView(this);
-        if (resource != 0) view.setImageResource(resource);
-        view.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        view.setPadding(dp(padding), dp(padding), dp(padding), dp(padding));
-        if (tint != 0) view.setColorFilter(tint);
-        if (description != null) view.setContentDescription(description);
-        return view;
-    }
-    private Button button(String value, boolean primary, Runnable click) {
-        Button view = new Button(this);
-        view.setTypeface(mediumFont);
-        view.setText(value);
-        view.setAllCaps(false);
-        view.setTextSize(15);
-        view.setTextColor(primary ? onAccent : text);
-        view.setBackground(ripple(primary ? accent : raised, 15));
-        view.setOnClickListener(v -> click.run());
-        return view;
-    }
-    private void enabled(View view, boolean enabled) {
-        view.setEnabled(enabled);
-        view.setAlpha(enabled ? 1f : .45f);
-    }
-    private void springPress(View button) {
-        button.setOnTouchListener((view, event) -> {
-            if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return false;
-            switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    view.animate().scaleX(.93f).scaleY(.93f).setDuration(85)
-                        .setInterpolator(new PathInterpolator(.2f, .8f, .2f, 1)).start();
-                    break;
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    view.animate().scaleX(1).scaleY(1).setDuration(260)
-                        .setInterpolator(new OvershootInterpolator(1.05f)).start();
-                    break;
-                default: break;
-            }
-            return false;
-        });
-    }
-    private RippleDrawable ripple(int color, int radius) {
-        return ripple(shape(color, radius));
-    }
-    private RippleDrawable ripple(GradientDrawable surface) {
-        GradientDrawable mask = (GradientDrawable) surface.getConstantState().newDrawable().mutate();
-        mask.setColor(Color.WHITE);
-        return new RippleDrawable(ColorStateList.valueOf(dark ? 0x28ffffff : 0x23000000), surface, mask);
-    }
-    private GradientDrawable corners(int color, int topLeft, int topRight, int bottomRight, int bottomLeft) {
-        GradientDrawable surface = shape(color, 0);
-        surface.setCornerRadii(new float[]{dp(topLeft), dp(topLeft), dp(topRight), dp(topRight),
-            dp(bottomRight), dp(bottomRight), dp(bottomLeft), dp(bottomLeft)});
-        return surface;
-    }
-    private GradientDrawable shape(int color, int radius) {
-        GradientDrawable shape = new GradientDrawable();
-        shape.setColor(color);
-        shape.setCornerRadius(dp(radius));
-        return shape;
-    }
+    private static String formatTime(long ms) { return UiKit.formatTime(ms); }
+    private int dp(int value) { return kit.dp(value); }
+    private LinearLayout column() { return kit.column(); }
+    private LinearLayout row() { return kit.row(); }
+    private void gap(LinearLayout container, int size) { kit.gap(container, size); }
+    private LinearLayout.LayoutParams full(int height) { return kit.full(height); }
+    private LinearLayout card(LinearLayout parent) { return kit.card(parent); }
+    private TextView label(String value, int size, int color, boolean bold) { return kit.label(value, size, color, bold); }
+    private ImageView icon(int resource, String description, int tint, int padding) { return kit.icon(resource, description, tint, padding); }
+    private Button button(String value, boolean primary, Runnable click) { return kit.button(value, primary, click); }
+    private void enabled(View view, boolean enabled) { UiKit.enabled(view, enabled); }
+    private void springPress(View button) { UiKit.springPress(button); }
+    private RippleDrawable ripple(int color, int radius) { return kit.ripple(color, radius); }
+    private RippleDrawable ripple(GradientDrawable surface) { return kit.ripple(surface); }
+    private GradientDrawable corners(int color, int topLeft, int topRight, int bottomRight, int bottomLeft) { return kit.corners(color, topLeft, topRight, bottomRight, bottomLeft); }
+    private GradientDrawable shape(int color, int radius) { return kit.shape(color, radius); }
 }

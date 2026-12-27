@@ -369,15 +369,23 @@ public final class PhoneMedia extends NotificationListenerService {
             if (!coverChanged.remove(token) && previous != null && title.equals(previous.title) && now - previous.checked < 3000)
                 return previous.data;
             Bitmap bitmap = artwork(owner, metadata);
-            if (bitmap == null) bitmap = appIcon(owner);
+            boolean ownedBitmap = false;
+            if (bitmap == null) { bitmap = appIcon(owner); ownedBitmap = bitmap != null; }
             String encoded = "";
-            if (bitmap != null) {
+            if (bitmap != null && bitmap.getWidth() > 0 && bitmap.getHeight() > 0) {
                 float ratio = 128f / Math.max(bitmap.getWidth(), bitmap.getHeight());
                 Bitmap scaled = ratio < 1 ? Bitmap.createScaledBitmap(bitmap, Math.max(1, Math.round(bitmap.getWidth() * ratio)),
                     Math.max(1, Math.round(bitmap.getHeight() * ratio)), true) : bitmap;
-                ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-                if (scaled.compress(Bitmap.CompressFormat.JPEG, 67, bytes) && bytes.size() <= 18000)
-                    encoded = Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP);
+                try {
+                    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                    if (scaled.compress(Bitmap.CompressFormat.JPEG, 67, bytes) && bytes.size() <= 18000)
+                        encoded = Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP);
+                } finally {
+                    if (scaled != bitmap) scaled.recycle();
+                    if (ownedBitmap) bitmap.recycle();
+                }
+            } else if (ownedBitmap) {
+                bitmap.recycle();
             }
             covers.put(token, new Cover(title, now, encoded));
             return encoded;

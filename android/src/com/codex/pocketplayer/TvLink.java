@@ -58,7 +58,7 @@ final class TvLink {
     }
 
     static boolean matches(String stored, String actual) {
-        return stored != null && MessageDigest.isEqual(stored.getBytes(StandardCharsets.US_ASCII),
+        return stored != null && actual != null && MessageDigest.isEqual(stored.getBytes(StandardCharsets.US_ASCII),
             actual.getBytes(StandardCharsets.US_ASCII));
     }
 

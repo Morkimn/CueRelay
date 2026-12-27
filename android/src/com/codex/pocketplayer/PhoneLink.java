@@ -88,7 +88,7 @@ public final class PhoneLink extends Service {
         notifications.createNotificationChannel(new NotificationChannel(CHANNEL, UiText.text(this, "Связь с компьютером"),
             NotificationManager.IMPORTANCE_LOW));
         systemMedia = new SystemMedia(this, main, openApp(), (verb, source) -> {
-            if (running) commands.execute(() -> execute(verb, source));
+            if (running) runSafely(commands, () -> execute(verb, source));
         });
         pairing = connection(this);
         if (pairing == null) return;
@@ -124,8 +124,8 @@ public final class PhoneLink extends Service {
             !"surface".equals(intent.getAction())) {
             String action = intent.getAction();
             String argument = intent.getStringExtra("argument");
-            if ("phone-settings".equals(action)) reverse.execute(() -> reportPhone(true));
-            else commands.execute(() -> execute(action, argument));
+            if ("phone-settings".equals(action)) runSafely(reverse, () -> reportPhone(true));
+            else runSafely(commands, () -> execute(action, argument));
         }
         return START_STICKY;
     }
@@ -179,7 +179,7 @@ public final class PhoneLink extends Service {
             }
             @Override public void onServiceFound(NsdServiceInfo info) {
                 if (!pairing.serviceName().equalsIgnoreCase(info.getServiceName())) return;
-                nsd.resolveService(info, new NsdManager.ResolveListener() {
+                try { nsd.resolveService(info, new NsdManager.ResolveListener() {
                     @Override public void onResolveFailed(NsdServiceInfo service, int code) { }
                     @Override public void onServiceResolved(NsdServiceInfo service) {
                         if (!running || service.getPort() != pairing.port) return;
@@ -193,7 +193,7 @@ public final class PhoneLink extends Service {
                             if (Pairing.localAddress(host)) discovered = host;
                         }
                     }
-                });
+                }); } catch (RuntimeException ignored) { }
             }
         };
         try { nsd.discoverServices("_pocketplayer._tcp.", NsdManager.PROTOCOL_DNS_SD, discovery); }
@@ -275,7 +275,7 @@ public final class PhoneLink extends Service {
         if (key.isEmpty() || key.equals(artKey) || loadingArt || address == null ||
             key.equals(failedArtKey) && SystemClock.elapsedRealtime() < retryArtAt) return;
         loadingArt = true;
-        covers.execute(() -> {
+        if (!runSafely(covers, () -> {
             Bitmap image = null;
             try {
                 byte[] bytes = client.art(address, key);
@@ -283,7 +283,12 @@ public final class PhoneLink extends Service {
             } catch (Exception ignored) { }
             Bitmap result = image;
             main.post(() -> finishArtwork(key, result));
-        });
+        })) loadingArt = false;
+    }
+
+    private static boolean runSafely(ExecutorService executor, Runnable task) {
+        try { executor.execute(task); return true; }
+        catch (RejectedExecutionException stopped) { return false; }
     }
 
     private void finishArtwork(String key, Bitmap image) {

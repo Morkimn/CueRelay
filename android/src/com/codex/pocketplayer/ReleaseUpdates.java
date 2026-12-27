@@ -30,8 +30,9 @@ final class ReleaseUpdates {
     static Release check(Context context) throws Exception {
         String[] channel;
         try (InputStream input = context.getAssets().open("Update-Channel.txt")) {
-            channel = new String(read(input, 2048), StandardCharsets.UTF_8).split("\\s+");
+            channel = new String(read(input, 2048), StandardCharsets.UTF_8).trim().split("\\s+");
         }
+        if (channel.length < 2) throw new IOException("Invalid update channel");
         String root = "https://github.com/" + channel[0] + "/releases";
         byte[] manifest = download(root + "/latest/download/CueRelay-Update.json", 16384);
         byte[] signature = download(root + "/latest/download/CueRelay-Update.sig", 512);

@@ -63,7 +63,26 @@ $compiled = Join-Path $build 'resources.zip'
 $unsigned = Join-Path $build 'unsigned.apk'
 $aligned = Join-Path $build 'aligned.apk'
 $classJar = Join-Path $build 'classes.jar'
-$jdk = if ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME 'bin' } else { (Get-Command javac).Source | Split-Path }
+$jdk = $null
+if ($env:JAVA_HOME -and (Test-Path -LiteralPath (Join-Path $env:JAVA_HOME 'bin\jar.exe'))) {
+    $jdk = Join-Path $env:JAVA_HOME 'bin'
+} else {
+    foreach ($tool in @('jar', 'javac')) {
+        $cmd = Get-Command $tool -ErrorAction SilentlyContinue
+        if ($cmd) {
+            $dir = Split-Path -Parent $cmd.Source
+            if (Test-Path -LiteralPath (Join-Path $dir 'jar.exe')) { $jdk = $dir; break }
+        }
+    }
+    if (!$jdk) {
+        $candidate = Get-ChildItem -Path 'C:\Program Files\Java', 'C:\Program Files\Eclipse Adoptium', 'C:\Program Files\Microsoft' -Directory -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'bin\jar.exe') } |
+            Select-Object -First 1
+        if ($candidate) { $jdk = Join-Path $candidate.FullName 'bin' }
+    }
+}
+if (!$jdk) { throw 'JDK not found. Set JAVA_HOME to a JDK installation containing javac.exe and jar.exe.' }
 
 function Assert-Tool([string] $Name) {
     if ($LASTEXITCODE -ne 0) { throw "$Name failed with exit $LASTEXITCODE" }

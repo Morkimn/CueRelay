@@ -35,7 +35,10 @@ final class TvController implements AutoCloseable {
 
     void select(String id) {
         selected = id;
-        if (playback != null) playback = playback.select(id, null);
+        if (playback != null) {
+            android.graphics.Bitmap art = playback.selected != null && id.equals(playback.selected.id) ? playback.art : null;
+            playback = playback.select(id, art);
+        }
         refresh();
     }
 
@@ -45,29 +48,34 @@ final class TvController implements AutoCloseable {
         final Pairing invite;
         try { invite = TvLink.invitation(code); }
         catch (IllegalArgumentException invalid) { result.accept(false); return; }
-        worker.execute(() -> {
-            Pairing saved = null;
-            try {
-                JSONObject reply = new TvLink(context, invite).exchange("pair", null);
-                String token = reply.optString("token");
-                if (!TvLink.validToken(token)) throw new IllegalStateException();
-                Pairing candidate = new Pairing(invite.fingerprint, invite.addresses, invite.port, token, reply.optString("device"));
-                if (candidate.stored(context, TvLink.STORAGE).commit()) saved = candidate;
-            } catch (Exception error) { Diagnostics.record(context, "tv", "pair_failed", error); }
-            Pairing target = saved;
-            ui.post(() -> {
-                if (closed) return;
-                if (target != null) {
-                    paired = target;
-                    playback = null;
-                    selected = "";
-                    navigation = false;
-                    powerMenu = false;
-                }
-                result.accept(target != null);
-                if (target != null) refresh();
+        if (closed) { result.accept(false); return; }
+        try {
+            worker.execute(() -> {
+                Pairing saved = null;
+                try {
+                    JSONObject reply = new TvLink(context, invite).exchange("pair", null);
+                    String token = reply.optString("token");
+                    if (!TvLink.validToken(token)) throw new IllegalStateException();
+                    Pairing candidate = new Pairing(invite.fingerprint, invite.addresses, invite.port, token, reply.optString("device"));
+                    if (candidate.stored(context, TvLink.STORAGE).commit()) saved = candidate;
+                } catch (Exception error) { Diagnostics.record(context, "tv", "pair_failed", error); }
+                Pairing target = saved;
+                ui.post(() -> {
+                    if (closed) return;
+                    if (target != null) {
+                        paired = target;
+                        playback = null;
+                        selected = "";
+                        navigation = false;
+                        powerMenu = false;
+                    }
+                    result.accept(target != null);
+                    if (target != null) refresh();
+                });
             });
-        });
+        } catch (java.util.concurrent.RejectedExecutionException stopped) {
+            result.accept(false);
+        }
     }
 
     void forget(Consumer<Boolean> result) { request("forget", null, result); }
@@ -91,46 +99,51 @@ final class TvController implements AutoCloseable {
         if (closed || target == null || queued >= 8 || ("state".equals(operation) && queued > 0)) return;
         queued++;
         ui.removeCallbacks(tick);
-        worker.execute(() -> {
-            JSONObject reply = null;
-            try {
-                if (destination != target) {
-                    link = new TvLink(context, target);
-                    destination = target;
-                }
-                reply = link.exchange(operation, command);
-            } catch (Exception ignored) { }
-            JSONObject state = reply;
-            ui.post(() -> {
-                if (closed) return;
-                queued--;
-                boolean valid = state != null && !state.has("error");
-                if (paired == target) {
-                    if ("forget".equals(operation) && (valid || (state != null && "unauthorized".equals(state.optString("error"))))) {
-                        Pairing.prefs(context).edit().remove(TvLink.STORAGE).apply();
-                        paired = null;
-                        playback = null;
-                        navigation = false;
-                        powerMenu = false;
-                        valid = true;
-                    } else if (state != null && state.has("status")) {
-                        status = state.optString("status");
-                        navigation = state.optBoolean("navigation");
-                        powerMenu = state.optBoolean("powerMenu");
-                        try { playback = Playback.fromTv(state, selected, playback); }
-                        catch (org.json.JSONException ignored) { playback = null; }
-                    } else if (state == null || "unauthorized".equals(state.optString("error"))) {
-                        playback = null;
-                        navigation = false;
-                        powerMenu = false;
-                        status = state == null ? "" : "unauthorized";
+        try {
+            worker.execute(() -> {
+                JSONObject reply = null;
+                try {
+                    if (destination != target) {
+                        link = new TvLink(context, target);
+                        destination = target;
                     }
-                }
-                if (finished != null) finished.accept(valid);
-                if (polling && paired != null && queued == 0)
-                    ui.postDelayed(tick, "state".equals(operation) ? 1200 : 250);
+                    reply = link.exchange(operation, command);
+                } catch (Exception ignored) { }
+                JSONObject state = reply;
+                ui.post(() -> {
+                    if (closed) return;
+                    queued--;
+                    boolean valid = state != null && !state.has("error");
+                    if (paired == target) {
+                        if ("forget".equals(operation) && (valid || (state != null && "unauthorized".equals(state.optString("error"))))) {
+                            Pairing.prefs(context).edit().remove(TvLink.STORAGE).apply();
+                            paired = null;
+                            playback = null;
+                            navigation = false;
+                            powerMenu = false;
+                            valid = true;
+                        } else if (state != null && state.has("status")) {
+                            status = state.optString("status");
+                            navigation = state.optBoolean("navigation");
+                            powerMenu = state.optBoolean("powerMenu");
+                            try { playback = Playback.fromTv(state, selected, playback); }
+                            catch (org.json.JSONException ignored) { playback = null; }
+                        } else if (state == null || "unauthorized".equals(state.optString("error"))) {
+                            playback = null;
+                            navigation = false;
+                            powerMenu = false;
+                            status = state == null ? "" : "unauthorized";
+                        }
+                    }
+                    if (finished != null) finished.accept(valid);
+                    if (polling && paired != null && queued == 0)
+                        ui.postDelayed(tick, "state".equals(operation) ? 1200 : 250);
+                });
             });
-        });
+        } catch (java.util.concurrent.RejectedExecutionException stopped) {
+            queued--;
+            if (finished != null) finished.accept(false);
+        }
     }
 
     @Override public void close() {
