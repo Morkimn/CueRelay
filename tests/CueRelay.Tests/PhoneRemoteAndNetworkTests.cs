@@ -107,6 +107,13 @@ public sealed class PhoneRemoteAndNetworkTests : IDisposable
         Assert.Equal("#DC3C50", hex);
     }
 
+    [Fact]
+    public void AudioOutputs_SetDefault_RejectsUnknownDeviceId()
+    {
+        Assert.False(AudioOutputs.SetDefault(""));
+        Assert.False(AudioOutputs.SetDefault("non-existent-device-id-12345"));
+    }
+
     private static string PairDevice(Identity identity)
     {
         var uri = new Uri(identity.OpenPairing(["192.168.1.10"], 43198));

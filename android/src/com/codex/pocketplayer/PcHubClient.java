@@ -46,9 +46,11 @@ final class PcHubClient implements AutoCloseable {
     }
 
     void pushClipboard(String text, boolean openUrl, Consumer<Boolean> callback) {
+        if (text == null || text.isEmpty()) { callback.accept(false); return; }
+        String safe = text.length() > 32768 ? text.substring(0, 32768) : text;
         run((client, address) -> {
             client.json(address, "/hub/clipboard",
-                new JSONObject().put("text", text).put("openUrl", openUrl), true, 4000);
+                new JSONObject().put("text", safe).put("openUrl", openUrl), true, 4000);
             return true;
         }, ok -> callback.accept(Boolean.TRUE.equals(ok)));
     }

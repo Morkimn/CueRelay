@@ -420,6 +420,7 @@ public final class MainActivity extends Activity {
     }
 
     private void render(Point origin) {
+        sleepTimerBtn = null;
         widgetFab = null;
         tvFab = null;
         tvRemotePad = null;

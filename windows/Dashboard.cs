@@ -100,8 +100,9 @@ internal sealed partial class Dashboard : W.Window
     private long revision = -1;
     private bool paired, playing, firstShow = true, exiting;
     private string lastPhoneStatus = "";
-    private string? activeAudioName;
+    private volatile string? activeAudioName;
     private long nextAudioPoll;
+    private int pollingAudio;
 
     public Dashboard(Identity identity, Media media, PhoneRemote phone)
     {
@@ -800,11 +801,15 @@ internal sealed partial class Dashboard : W.Window
         if (!miniMode)
         {
             RefreshVolume();
-            if (Environment.TickCount64 >= nextAudioPoll)
+            if (currentPage == Page.Player && !activeTarget.IsRemote && Environment.TickCount64 >= nextAudioPoll &&
+                Interlocked.CompareExchange(ref pollingAudio, 1, 0) == 0)
             {
                 nextAudioPoll = Environment.TickCount64 + 4000;
-                var def = AudioOutputs.List().FirstOrDefault(d => d.IsDefault);
-                activeAudioName = def?.Name;
+                _ = Task.Run(() =>
+                {
+                    try { activeAudioName = AudioOutputs.List().FirstOrDefault(d => d.IsDefault)?.Name; }
+                    finally { Interlocked.Exchange(ref pollingAudio, 0); }
+                });
             }
             UpdateQuickChips();
         }

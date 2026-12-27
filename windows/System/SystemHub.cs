@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using W = System.Windows;
 
@@ -58,9 +59,13 @@ internal static class SystemHub
     {
         try
         {
+            // Never expose passwords/secrets marked as excluded from clipboard history/monitors.
+            if (W.Clipboard.ContainsData("ExcludeClipboardContentFromMonitorProcessing")) return "";
+            if (W.Clipboard.GetData("CanIncludeInClipboardHistory") is MemoryStream stream &&
+                stream.Length >= 1 && stream.ReadByte() == 0) return "";
             if (!W.Clipboard.ContainsText()) return "";
             var text = W.Clipboard.GetText();
-            return text.Length > 32768 ? text[..32768] : text;
+            return text.Length > 24576 ? text[..24576] : text;
         }
         catch (ExternalException) { return null; }
     });
@@ -160,7 +165,8 @@ internal static class AudioOutputs
 
     public static bool SetDefault(string deviceId)
     {
-        if (string.IsNullOrWhiteSpace(deviceId)) return false;
+        if (string.IsNullOrWhiteSpace(deviceId) || deviceId.Length > 256) return false;
+        if (!List().Any(d => d.Id == deviceId)) return false;
         IPolicyConfig? policy = null;
         try
         {
