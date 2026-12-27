@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
 using Microsoft.Win32;
@@ -7,7 +8,7 @@ using M = System.Windows.Media;
 namespace PocketPlayer;
 
 /// <summary>
-/// Dynamic color palette, theme resolution, and Windows DWM title bar styling.
+/// Dynamic color palette, theme resolution, dominant cover color extraction, and Windows DWM title bar styling.
 /// </summary>
 internal sealed record ThemePalette(
     bool IsDark, M.Brush Background, M.Brush Card, M.Brush Raised,
@@ -27,13 +28,48 @@ internal sealed record ThemePalette(
 
     private static readonly Dictionary<(int, bool), ThemePalette> Cache = new();
 
-    public static ThemePalette Resolve(Identity identity)
+    public static ThemePalette Resolve(Identity identity, string? accentOverride = null)
     {
         var mode = identity.Theme;
         var systemLight = Registry.GetValue(
             @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
             "AppsUseLightTheme", 1) is not 0;
-        return Get(identity.Accent, mode == "dark" || mode == "system" && !systemLight);
+        return Get(accentOverride ?? identity.Accent, mode == "dark" || mode == "system" && !systemLight);
+    }
+
+    public static string? ExtractDominantHex(byte[]? imageBytes)
+    {
+        if (imageBytes is null || imageBytes.Length == 0) return null;
+        try
+        {
+            using var ms = new MemoryStream(imageBytes);
+            using var bmp = new Bitmap(ms);
+            long rSum = 0, gSum = 0, bSum = 0, weightSum = 0;
+            int stepX = Math.Max(1, bmp.Width / 16);
+            int stepY = Math.Max(1, bmp.Height / 16);
+            for (int y = 0; y < bmp.Height; y += stepY)
+            {
+                for (int x = 0; x < bmp.Width; x += stepX)
+                {
+                    var c = bmp.GetPixel(x, y);
+                    int max = Math.Max(c.R, Math.Max(c.G, c.B));
+                    int min = Math.Min(c.R, Math.Min(c.G, c.B));
+                    if (max < 35 || min > 235) continue;
+                    int sat = max - min;
+                    long weight = 1 + (sat * sat) / 256;
+                    rSum += c.R * weight;
+                    gSum += c.G * weight;
+                    bSum += c.B * weight;
+                    weightSum += weight;
+                }
+            }
+            if (weightSum == 0) return null;
+            byte r = (byte)Math.Clamp(rSum / weightSum, 0, 255);
+            byte g = (byte)Math.Clamp(gSum / weightSum, 0, 255);
+            byte b = (byte)Math.Clamp(bSum / weightSum, 0, 255);
+            return $"#{r:X2}{g:X2}{b:X2}";
+        }
+        catch { return null; }
     }
 
     public static bool TryColor(string value, out int rgb)

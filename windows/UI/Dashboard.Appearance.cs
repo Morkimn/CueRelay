@@ -12,11 +12,12 @@ internal sealed partial class Dashboard
     {
         content.Children.Add(ThemePreview());
         Section(content, UiText.Text("Тема"));
-        var modes = new C.StackPanel();
-        modes.Children.Add(ThemeOption("system", UiText.Text("Как на устройстве"), "ic_monitor", new W.CornerRadius(21, 21, 8, 8)));
-        modes.Children.Add(ThemeOption("light", UiText.Text("Светлая"), "ic_sun", new W.CornerRadius(8)));
-        modes.Children.Add(ThemeOption("dark", UiText.Text("Тёмная"), "ic_moon", new W.CornerRadius(8, 8, 21, 21)));
-        content.Children.Add(SettingsGroup(modes));
+        content.Children.Add(SettingsGroup(
+            ThemeOption("system", UiText.Text("Как на устройстве"), "ic_monitor"),
+            ThemeOption("light", UiText.Text("Светлая"), "ic_sun"),
+            ThemeOption("dark", UiText.Text("Тёмная"), "ic_moon")
+        ));
+
         Section(content, UiText.Text("Акцентный цвет"));
         var colors = new C.Primitives.UniformGrid { Rows = 1 };
         foreach (var (key, name) in new[]
@@ -26,21 +27,33 @@ internal sealed partial class Dashboard
         })
         {
             int fill = ThemePalette.Seed(key);
-            colors.Children.Add(ColorChoice(name, ThemePalette.Brush(fill), identity.Accent == key, false,
-                () => ChooseAppearance(() => identity.SetAccent(key))));
+            colors.Children.Add(ColorChoice(name, ThemePalette.Brush(fill), !identity.DynamicAccent && identity.Accent == key, false,
+                () => ChooseAppearance(() => { identity.SetDynamicAccent(false); identity.SetAccent(key); })));
         }
-        bool custom = identity.Accent.StartsWith('#');
+        bool custom = !identity.DynamicAccent && identity.Accent.StartsWith('#');
         colors.Children.Add(ColorChoice(UiText.Text("Свой цвет"),
             custom ? ThemePalette.Brush(ThemePalette.Seed(identity.Accent)) : palette.Raised,
             custom, true, () => OpenPanel(Panel.Color)));
         content.Children.Add(new C.Border
         {
             Background = palette.GroupInset, CornerRadius = new W.CornerRadius(24),
-            Padding = new W.Thickness(7, 11, 7, 11), Child = colors
+            Padding = new W.Thickness(7, 11, 7, 11), Margin = new W.Thickness(0, 0, 0, 10), Child = colors
         });
-        content.Children.Add(SettingsGroup(SettingsSwitch("Синхронизация темы", "ic_auto", identity.SyncAppearance,
-            enabled => { identity.SetSyncAppearance(enabled); media.RefreshAppearance(); },
-            UiText.Text("Применяет тему и акцент на ПК и телефоне."))));
+
+        content.Children.Add(SettingsGroup(
+            SettingsSwitch("Цвет из обложки", "ic_image", identity.DynamicAccent, enabled =>
+            {
+                identity.SetDynamicAccent(enabled);
+                if (!enabled) dynamicCoverAccent = null;
+                else if (!string.IsNullOrEmpty(artKey))
+                    dynamicCoverAccent = ThemePalette.ExtractDominantHex(activeTarget.ReadArtwork(artKey));
+                Refresh();
+            }, UiText.Text("Подстраивает акцент окна под текущую обложку.")),
+            SettingsSwitch("Синхронизация темы", "ic_auto", identity.SyncAppearance,
+                enabled => { identity.SetSyncAppearance(enabled); media.RefreshAppearance(); },
+                UiText.Text("Применяет тему и акцент на ПК и телефоне."))
+        ));
+
         Section(content, UiText.Text("Плеер"));
         content.Children.Add(SettingsGroup(SettingsSwitch("Показывать обложки", "ic_image", identity.ShowArtwork, enabled =>
         {
@@ -51,13 +64,11 @@ internal sealed partial class Dashboard
         })));
     }
 
-    private C.Button ThemeOption(string key, string name, string icon, W.CornerRadius radius)
+    private C.Button ThemeOption(string key, string name, string icon)
     {
         bool selected = identity.Theme == key;
         var row = SettingsRow(name, "", icon, selected ? "ic_selected" : "ic_unselected",
             () => ChooseAppearance(() => identity.SetTheme(key)), selected);
-        row.Tag = radius;
-        row.Margin = new W.Thickness(0, key == "system" ? 0 : 2, 0, 0);
         AutomationProperties.SetItemStatus(row, selected ? UiText.Text("Выбрано") : "");
         return row;
     }
@@ -202,7 +213,7 @@ internal sealed partial class Dashboard
         void Apply()
         {
             OpenPanel(Panel.Appearance, animate: false);
-            ChooseAppearance(() => identity.SetAccent($"#{selected:X6}"));
+            ChooseAppearance(() => { identity.SetDynamicAccent(false); identity.SetAccent($"#{selected:X6}"); });
         }
         var apply = Button(UiText.Text("Применить"), Apply, primary: true);
         apply.MinHeight = 44;

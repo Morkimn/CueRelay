@@ -30,6 +30,7 @@ internal static class RelayServer
         MapPairingEndpoints(app, identity);
         MapMediaEndpoints(app, identity, media);
         MapPhoneEndpoints(app, phone);
+        MapHubEndpoints(app);
         return app;
     }
 
@@ -51,7 +52,7 @@ internal static class RelayServer
                 context.Response.StatusCode = 401;
                 return;
             }
-            if (context.Request.Path == "/phone/exchange" &&
+            if ((context.Request.Path == "/phone/exchange" || context.Request.Path == "/hub/clipboard") &&
                 context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
             {
                 limit.MaxRequestBodySize = 108000;
@@ -121,6 +122,22 @@ internal static class RelayServer
                 ? Results.Json(new { commands }) : Results.Unauthorized());
     }
 
+    private static void MapHubEndpoints(WebApplication app)
+    {
+        app.MapPost("/hub/action", (HubActionRequest request) =>
+            SystemHub.ExecuteAction(request.Action) ? Results.NoContent() : Results.BadRequest());
+        app.MapPost("/hub/clipboard", (ClipboardRequest request) =>
+        {
+            if (request.OpenUrl) return SystemHub.OpenUrl(request.Text) ? Results.NoContent() : Results.BadRequest();
+            return SystemHub.SetClipboardText(request.Text) ? Results.NoContent() : Results.BadRequest();
+        });
+        app.MapGet("/hub/clipboard", () =>
+            SystemHub.GetClipboardText() is { } text ? Results.Json(new { text }) : Results.StatusCode(503));
+        app.MapGet("/hub/audio", () => Results.Json(new { devices = AudioOutputs.List() }));
+        app.MapPost("/hub/audio", (AudioSelectRequest request) =>
+            AudioOutputs.SetDefault(request.Id) ? Results.NoContent() : Results.BadRequest());
+    }
+
     private static IResult PairReply(Identity identity, Identity.PairAttempt? attempt) =>
         attempt is null ? Results.StatusCode(403) : Results.Json(new
         {
@@ -140,4 +157,7 @@ internal static class RelayServer
     private sealed record VolumeRequest(int? Level);
     private sealed record AccentRequest(string Accent);
     private sealed record Command(string Id, string Action, long? PositionMs = null);
+    private sealed record HubActionRequest(string Action);
+    private sealed record ClipboardRequest(string Text, bool OpenUrl = false);
+    private sealed record AudioSelectRequest(string Id);
 }

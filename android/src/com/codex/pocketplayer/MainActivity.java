@@ -70,6 +70,7 @@ public final class MainActivity extends Activity {
     private MediaTarget pcTarget, tvTarget;
     private PairingController pairingController;
     private UpdateController updates;
+    private PcHubClient pcHub;
     private UiKit kit;
     private Button updateNotice, checkUpdateButton, installUpdateButton;
     private TextView updateDetails;
@@ -130,6 +131,7 @@ public final class MainActivity extends Activity {
         boldFont = getResources().getFont(R.font.google_sans_bold);
         kit = new UiKit(this, regularFont, mediumFont);
         tv = new TvController(this, ui);
+        pcHub = new PcHubClient(this, ui);
         pcTarget = new MediaTarget.Pc(this);
         tvTarget = new MediaTarget.Tv(tv);
         updates = new UpdateController(this, ui, () -> {
@@ -189,6 +191,7 @@ public final class MainActivity extends Activity {
         if (pairDialog != null) pairDialog.dismiss();
         if (pairingController != null) pairingController.close();
         if (updates != null) updates.close();
+        if (pcHub != null) pcHub.close();
         if (tv != null) tv.close();
         super.onDestroy();
     }
@@ -1280,10 +1283,17 @@ public final class MainActivity extends Activity {
     }
 
     private void sendSpenCommand(SpenProbe.Gesture gesture) {
-        if (!tvMode || page != Page.PLAYER || sheet != null || !hasWindowFocus() || tv.paired == null ||
+        if (page != Page.PLAYER || sheet != null || !hasWindowFocus() ||
             !Pairing.prefs(this).getBoolean(SpenProbe.TV_COMMANDS, false)) return;
         SpenProbe.Command command = gesture.command(this);
         if (command == SpenProbe.Command.NONE) return;
+        if (!tvMode) {
+            if (!paired || !command.media) return;
+            action(command.operation);
+            SpenProbe.record(this, "pc_command_requested_" + command.operation);
+            return;
+        }
+        if (tv.paired == null) return;
         if (command.media) {
             Playback playback = tv.playback;
             Playback.Source source = playback == null ? null : playback.selected;
@@ -1523,8 +1533,82 @@ public final class MainActivity extends Activity {
         return button;
     }
 
+    private void pcHubPanel() {
+        panel(tr("Управление ПК"), list -> {
+            section(list, tr("Быстрые действия"));
+            LinearLayout actions = settingsGroup(list);
+            menuRow(actions, R.drawable.ic_power, tr("Заблокировать ПК"), tr("Блокировка экрана Windows"), false, () ->
+                pcHub.sendAction("lock", ok -> toastHub(ok, tr("ПК заблокирован"))));
+            menuRow(actions, R.drawable.ic_moon, tr("Спящий режим"), tr("Перевести ПК в сон"), false, () ->
+                pcHub.sendAction("sleep", ok -> toastHub(ok, tr("ПК переходит в сон"))));
+            menuRow(actions, R.drawable.ic_volume, tr("Выключить / включить звук"), tr("Переключить mute в Windows"), false, () ->
+                pcHub.sendAction("mute", ok -> toastHub(ok, tr("Звук переключён"))));
+
+            section(list, tr("Буфер обмена и ссылки"));
+            LinearLayout clip = settingsGroup(list);
+            menuRow(clip, R.drawable.ic_right, tr("Отправить буфер на ПК"), tr("Скопировать текст в буфер Windows"), false, () -> {
+                String text = PcHubClient.readPhoneClipboard(this);
+                if (text.isEmpty()) { toastHub(false, tr("Буфер телефона пуст")); return; }
+                pcHub.pushClipboard(text, false, ok -> toastHub(ok, tr("Отправлено в буфер ПК")));
+            });
+            menuRow(clip, R.drawable.ic_monitor, tr("Открыть ссылку на ПК"), tr("Открыть URL из буфера в браузере ПК"), false, () -> {
+                String text = PcHubClient.readPhoneClipboard(this).trim();
+                if (!text.startsWith("http://") && !text.startsWith("https://")) {
+                    toastHub(false, tr("В буфере нет ссылки http/https"));
+                    return;
+                }
+                pcHub.pushClipboard(text, true, ok -> toastHub(ok, tr("Ссылка открыта на ПК")));
+            });
+            menuRow(clip, R.drawable.ic_left, tr("Забрать буфер с ПК"), tr("Скопировать текст из Windows"), false, () ->
+                pcHub.pullClipboard(text -> {
+                    if (text == null) { toastHub(false, ""); return; }
+                    if (text.isEmpty()) { toastHub(false, tr("Буфер ПК пуст")); return; }
+                    PcHubClient.writePhoneClipboard(this, text);
+                    toastHub(true, tr("Скопировано в буфер телефона"));
+                }));
+
+            section(list, tr("Звук Windows"));
+            LinearLayout audio = settingsGroup(list);
+            menuRow(audio, R.drawable.ic_volume, tr("Аудиовыход ПК"), tr("Наушники, колонки, монитор"), false, this::pcAudioPanel);
+        }, this::settings, true);
+    }
+
+    private void pcAudioPanel() {
+        panel(tr("Аудиовыход ПК"), list -> {
+            LinearLayout group = settingsGroup(list);
+            TextView loading = label(tr("Загружаем устройства…"), 14, dim, false);
+            loading.setPadding(dp(12), dp(12), dp(12), dp(12));
+            group.addView(loading);
+            pcHub.listAudioOutputs(devices -> {
+                if (sheet == null) return;
+                group.removeAllViews();
+                if (devices == null || devices.isEmpty()) {
+                    TextView empty = label(tr("ПК недоступен или устройства не найдены"), 14, dim, false);
+                    empty.setPadding(dp(12), dp(12), dp(12), dp(12));
+                    group.addView(empty);
+                    return;
+                }
+                for (PcHubClient.AudioOutput dev : devices) {
+                    menuRow(group, R.drawable.ic_volume, dev.name, dev.isDefault ? tr("Активно сейчас") : "",
+                        dev.isDefault, R.drawable.ic_unselected, () -> pcHub.selectAudioOutput(dev.id, ok -> {
+                            if (ok) pcAudioPanel();
+                            else toastHub(false, "");
+                        }));
+                }
+            });
+        }, this::pcHubPanel, true);
+    }
+
+    private void toastHub(boolean ok, String successMessage) {
+        String msg = ok ? successMessage : (successMessage.isEmpty() ? tr("ПК сейчас недоступен") : successMessage);
+        android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show();
+    }
+
     private void sectionPhoneControl(LinearLayout list) {
         if (!paired) return;
+        section(list, tr("Инструменты ПК"));
+        menuRow(settingsGroup(list), R.drawable.ic_monitor, tr("Управление ПК"),
+            tr("Буфер обмена, ссылки, аудиовыход, сон"), false, this::pcHubPanel);
         section(list, tr("Управление телефоном"));
         LinearLayout group = settingsGroup(list);
         if (paired) {

@@ -86,6 +86,27 @@ public sealed class PhoneRemoteAndNetworkTests : IDisposable
         Assert.Equal(expected, Network.IsLocalV4(IPAddress.Parse(ip)));
     }
 
+    [Theory]
+    [InlineData("file:///C:/Windows/win.ini")]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("")]
+    [InlineData("not a url")]
+    public void SystemHub_OpenUrl_RejectsUnsafeSchemes(string url)
+    {
+        Assert.False(SystemHub.OpenUrl(url));
+    }
+
+    [Fact]
+    public void ThemePalette_ExtractDominantHex_ExtractsVibrantColor()
+    {
+        using var bmp = new System.Drawing.Bitmap(32, 32);
+        using (var g = System.Drawing.Graphics.FromImage(bmp)) g.Clear(System.Drawing.Color.FromArgb(220, 60, 80));
+        using var ms = new MemoryStream();
+        bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+        var hex = ThemePalette.ExtractDominantHex(ms.ToArray());
+        Assert.Equal("#DC3C50", hex);
+    }
+
     private static string PairDevice(Identity identity)
     {
         var uri = new Uri(identity.OpenPairing(["192.168.1.10"], 43198));

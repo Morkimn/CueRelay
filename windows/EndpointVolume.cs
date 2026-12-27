@@ -19,6 +19,13 @@ internal static class EndpointVolume
         return value;
     }).HasValue;
 
+    public static bool ToggleMute() => Access(endpoint =>
+    {
+        Marshal.ThrowExceptionForHR(endpoint.GetMute(out bool muted));
+        Marshal.ThrowExceptionForHR(endpoint.SetMute(!muted, IntPtr.Zero));
+        return muted ? 0 : 1;
+    }).HasValue;
+
     private static int? Access(Func<IEndpointVolume, int> use)
     {
         IDeviceEnumerator? enumerator = null;
@@ -64,5 +71,11 @@ internal static class EndpointVolume
         [PreserveSig] int SetScalar(float level, IntPtr eventContext);
         [PreserveSig] int GetMasterVolumeLevel(out float level);
         [PreserveSig] int GetScalar(out float level);
+        [PreserveSig] int SetChannelVolumeLevel(uint channel, float level, IntPtr eventContext);
+        [PreserveSig] int SetChannelVolumeLevelScalar(uint channel, float level, IntPtr eventContext);
+        [PreserveSig] int GetChannelVolumeLevel(uint channel, out float level);
+        [PreserveSig] int GetChannelVolumeLevelScalar(uint channel, out float level);
+        [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, IntPtr eventContext);
+        [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
     }
 }

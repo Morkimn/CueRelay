@@ -31,6 +31,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class PhoneLink extends Service {
     static volatile Playback playback;
     static volatile boolean accessDenied;
+    static volatile String activeAddress;
     private static volatile Pairing connection;
     private static volatile boolean readCredentials;
     private static final String CHANNEL = "connection";
@@ -228,6 +229,7 @@ public final class PhoneLink extends Service {
             try {
                 JSONObject state = client.json(address, "/state", null, true, 2200);
                 reachable = address;
+                activeAddress = address;
                 pairing.rememberAddress(this, address);
                 apply(state, address);
                 return;
@@ -315,6 +317,7 @@ public final class PhoneLink extends Service {
     private void offline() {
         if (reachable != null) Diagnostics.record(this, "connection", "lost", null);
         reachable = null;
+        activeAddress = null;
         main.post(() -> {
             if (running && playback != null) {
                 playback = null;
@@ -453,6 +456,7 @@ public final class PhoneLink extends Service {
         }
         if (multicast != null && multicast.isHeld()) multicast.release();
         if (systemMedia != null) systemMedia.close();
+        activeAddress = null;
         playback = null;
         PlayerWidget.updateAll(this);
         super.onDestroy();

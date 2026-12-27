@@ -303,3 +303,44 @@ Windows не смогла сохранить привязку. Проверь д
 В сети|Online
 Не в сети|Offline
 В сети · управление выкл.|Online · control off
+Мини-плеер поверх окон|Mini-player always on top
+Развернуть окно|Expand window
+Таймер сна|Sleep timer
+Сон|Sleep
+Аудиовыход|Audio output
+Устройства вывода не найдены|No output devices found
+Активно сейчас|Active now
+Цвет из обложки|Cover color
+Подстраивает акцент окна под текущую обложку.|Adapts the window accent to the current cover.
+Инструменты ПК|PC tools
+Управление ПК|PC Hub
+Буфер обмена, ссылки, аудиовыход, сон|Clipboard, links, audio output, sleep
+Быстрые действия|Quick actions
+Заблокировать ПК|Lock PC
+Блокировка экрана Windows|Lock Windows screen
+ПК заблокирован|PC locked
+Спящий режим|Sleep mode
+Перевести ПК в сон|Put PC to sleep
+ПК переходит в сон|Putting PC to sleep
+Выключить / включить звук|Mute / unmute
+Переключить mute в Windows|Toggle Windows mute
+Звук переключён|Mute toggled
+Буфер обмена и ссылки|Clipboard and links
+Отправить буфер на ПК|Send clipboard to PC
+Скопировать текст в буфер Windows|Copy text to Windows clipboard
+Буфер телефона пуст|Phone clipboard is empty
+Отправлено в буфер ПК|Sent to PC clipboard
+Открыть ссылку на ПК|Open link on PC
+Открыть URL из буфера в браузере ПК|Open clipboard URL in PC browser
+В буфере нет ссылки http/https|No http/https URL in clipboard
+Ссылка открыта на ПК|Link opened on PC
+Забрать буфер с ПК|Copy PC clipboard
+Скопировать текст из Windows|Copy text from Windows
+Буфер ПК пуст|PC clipboard is empty
+Скопировано в буфер телефона|Copied to phone clipboard
+Звук Windows|Windows audio
+Аудиовыход ПК|PC audio output
+Наушники, колонки, монитор|Headphones, speakers, monitor
+Загружаем устройства…|Loading devices…
+ПК недоступен или устройства не найдены|PC unavailable or no devices found
+Подключить телефон|Connect phone

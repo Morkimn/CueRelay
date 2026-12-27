@@ -39,84 +39,94 @@ internal sealed partial class Dashboard
         }
     }
 
-    private void ShowSources(C.StackPanel content)
+    /// <summary>
+    /// Full-page Sources tab (matching Android design code) with live auto-refresh.
+    /// </summary>
+    private void RenderSourcesPage()
     {
-        void Set(string? id)
+        if (sourcesHost is null) return;
+        var selected = activeTarget.SelectedSourceId ?? "";
+        var sources = activeTarget.ReadState().Sources;
+        var sig = new System.Text.StringBuilder(activeTarget.IsRemote ? "phone|" : "pc|").Append(selected);
+        foreach (var s in sources) sig.Append('|').Append(s.Id).Append('|').Append(s.Title).Append('|').Append(s.Playing);
+        var nextSig = sig.ToString();
+        if (nextSig == sourcesSignature) return;
+        sourcesSignature = nextSig;
+
+        sourcesHost.Children.Clear();
+        void Choose(string? id)
         {
             activeTarget.SelectedSourceId = id;
             revision = -1;
-            ReadMedia(animate: false);
-            ClosePanel();
+            NavigatePage(Page.Player);
         }
-        var selected = activeTarget.SelectedSourceId;
-        var sources = activeTarget.ReadState().Sources;
+
         if (sources.Length == 0)
         {
-            var empty = Text(UiText.Text("Нет активных источников"), 14, palette.Muted);
-            empty.Margin = new W.Thickness(12);
-            content.Children.Add(SettingsGroup(empty));
+            var empty = Text(UiText.Text("Нет активных источников"), 15, palette.Muted);
+            empty.Margin = new W.Thickness(12, 14, 12, 14);
+            sourcesHost.Children.Add(SettingsGroup(empty));
             return;
         }
-        bool automatic = selected is null || !sources.Any(source => source.Id == selected);
-        content.Children.Add(SettingsGroup(SettingsRow(UiText.Text("Автовыбор"),
+
+        bool automatic = string.IsNullOrEmpty(selected) || !sources.Any(source => source.Id == selected);
+        sourcesHost.Children.Add(SettingsGroup(SettingsRow(UiText.Text("Автовыбор"),
             activeTarget.IsRemote ? UiText.Text("Текущая сессия Android") : UiText.Text("Текущая сессия Windows"),
-            "ic_auto", automatic ? "ic_check" : "ic_right", () => Set(null), automatic)));
-        var grid = new C.Primitives.UniformGrid { Columns = 2, Margin = new W.Thickness(-4, 10, -4, 0) };
+            "ic_auto", automatic ? "ic_check" : "ic_right", () => Choose(null), automatic)));
+
+        var grid = new C.Primitives.UniformGrid { Columns = 2, Margin = new W.Thickness(-5, 14, -5, 0) };
         foreach (var source in sources)
         {
             bool active = selected == source.Id;
             var title = string.IsNullOrWhiteSpace(source.Title) ? source.App : source.Title;
-            var tile = Button(source.App, () => Set(source.Id));
-            tile.Tag = new W.CornerRadius(22);
-            tile.Margin = new W.Thickness(4, 0, 4, 8);
-            tile.Padding = new W.Thickness(13, 12, 13, 12);
-            tile.MinHeight = 110;
+            var tile = Button(source.App, () => Choose(source.Id));
+            tile.Tag = new W.CornerRadius(24);
+            tile.Margin = new W.Thickness(5, 0, 5, 10);
+            tile.Padding = new W.Thickness(15, 14, 15, 14);
+            tile.MinHeight = 112;
             tile.HorizontalContentAlignment = W.HorizontalAlignment.Stretch;
-            tile.Background = active ? palette.DockSelection : palette.GroupInset;
+            tile.Background = active ? palette.DockSelection : palette.Card;
             AutomationProperties.SetItemStatus(tile, active ? UiText.Text("Выбрано") : "");
+
             var labels = new C.StackPanel();
-            var icon = Glyph(active ? "ic_check" : "ic_note", active ? palette.Accent : palette.Muted, 20);
+            var topRow = new C.DockPanel { Margin = new W.Thickness(0, 0, 0, 8) };
+            var icon = Glyph(active ? "ic_check" : (source.Playing ? "ic_play" : "ic_note"),
+                active || source.Playing ? palette.Accent : palette.Muted, 20);
             icon.HorizontalAlignment = W.HorizontalAlignment.Left;
-            icon.Margin = new W.Thickness(0, 0, 0, 8);
-            labels.Children.Add(icon);
+            topRow.Children.Add(icon);
+            labels.Children.Add(topRow);
+
             var app = Text(source.App, 16, palette.Text, true);
             app.TextTrimming = W.TextTrimming.CharacterEllipsis;
             labels.Children.Add(app);
             var track = Text(title, 13, palette.Muted);
             track.TextTrimming = W.TextTrimming.CharacterEllipsis;
+            track.Margin = new W.Thickness(0, 2, 0, 0);
             labels.Children.Add(track);
             tile.Content = labels;
             SpringPress(tile);
             grid.Children.Add(tile);
         }
-        content.Children.Add(grid);
+        sourcesHost.Children.Add(grid);
     }
 
     private void ManageDevice(C.StackPanel content, bool focusUnpair)
     {
-        var header = SettingsLabel(DeviceTitle(), UiText.Text("Привязан по сети"), Phone);
+        var header = SettingsLabel(DeviceTitle(), PhoneStatusLabel(lastPhoneStatus), Phone);
         header.Margin = new W.Thickness(9, 8, 8, 8);
         content.Children.Add(SettingsGroup(header));
-        Section(content, UiText.Text("Управление"));
-        content.Children.Add(SettingsGroup(SettingsRow(UiText.Text("Плеер телефона"), UiText.Text("Открыть управление Android"),
-            "ic_note", "ic_right", () => { ClosePanel(); SelectTarget(true); })));
+
         Section(content, UiText.Text("Подключение"));
-        var connection = new C.StackPanel();
         var replace = SettingsRow(UiText.Text("Заменить телефон"), UiText.Text("После новой привязки прежний доступ будет отозван"),
             "ic_qr", "ic_right", StartPairing);
-        replace.Tag = new W.CornerRadius(21, 21, 8, 8);
-        connection.Children.Add(replace);
         var unpair = SettingsRow(UiText.Text("Отвязать телефон"), "", "ic_unlink", "ic_right", () =>
         {
             if (identity.PairKey is not { } pairKey) return;
             unpairTarget = (pairKey, DeviceTitle());
             OpenPanel(Panel.Unpair);
         });
-        unpair.Tag = new W.CornerRadius(8, 8, 21, 21);
-        unpair.Margin = new W.Thickness(0, 2, 0, 0);
         if (focusUnpair) unpair.Loaded += (_, _) => { if (panel == Panel.Device) unpair.Focus(); };
-        connection.Children.Add(unpair);
-        content.Children.Add(SettingsGroup(connection));
+        content.Children.Add(SettingsGroup(replace, unpair));
     }
 
     private C.Border UnpairConfirmation(string pairKey, string deviceTitle, bool animate)
@@ -151,8 +161,10 @@ internal sealed partial class Dashboard
         {
             if (panel != Panel.Unpair) return;
             if (!identity.Forget(expectedPairKey: pairKey)) { DismissPanel(); return; }
+            if (activeTarget.IsRemote) SelectTarget(false);
             ReadDevice();
             ClosePanel();
+            if (currentPage == Page.Settings) RenderCurrentPage(animate: false);
         }, primary: true);
         confirm.Margin = new W.Thickness(4, 0, 0, 0);
         SpringPress(cancel);

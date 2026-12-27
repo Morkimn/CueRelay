@@ -10,22 +10,34 @@ namespace PocketPlayer;
 
 internal sealed partial class Dashboard
 {
-    private void Settings(C.StackPanel content)
+    private void RenderSettingsPage(C.StackPanel content)
     {
+        Section(content, UiText.Text("Подключение"));
+        var phoneItem = identity.Paired
+            ? SettingsRow(DeviceTitle(), PhoneStatusLabel(lastPhoneStatus), Phone, "ic_right", () => OpenPanel(Panel.Device))
+            : SettingsRow(UiText.Text("Подключить телефон"), UiText.Text("Привязка по QR"), "ic_qr", "ic_right", StartPairing);
+        content.Children.Add(SettingsGroup(phoneItem));
+
         Section(content, UiText.Text("Интерфейс"));
-        var appearance = new C.StackPanel();
-        appearance.Children.Add(SettingsRow(UiText.Text("Оформление"), UiText.Text("Тема, цвет и обложки"), "ic_appearance", "ic_right",
-            () => OpenPanel(Panel.Appearance)));
-        appearance.Children.Add(SettingsSwitch("Упростить анимации", "ic_appearance", identity.ReduceMotion, identity.SetReduceMotion,
-            UiText.Text("Убирает переходы и эффекты движения.")));
-        content.Children.Add(SettingsGroup(appearance));
+        content.Children.Add(SettingsGroup(
+            SettingsRow(UiText.Text("Оформление"), UiText.Text("Тема, цвет и обложки"), "ic_appearance", "ic_right",
+                () => OpenPanel(Panel.Appearance)),
+            SettingsSwitch("Упростить анимации", "ic_appearance", identity.ReduceMotion, identity.SetReduceMotion,
+                UiText.Text("Убирает переходы и эффекты движения."))
+        ));
+
         Section(content, UiText.Text("Управление"));
-        content.Children.Add(SettingsGroup(SettingsRow(UiText.Text("Устройство при запуске"),
-            identity.StartWithPhone ? UiText.Text("Телефон") : UiText.Text("ПК"), Computer, "ic_right", () =>
-            {
-                identity.SetStartWithPhone(!identity.StartWithPhone);
-                OpenPanel(Panel.Settings, animate: false);
-            })));
+        content.Children.Add(SettingsGroup(
+            SettingsRow(UiText.Text("Устройство при запуске"),
+                identity.StartWithPhone ? UiText.Text("Телефон") : UiText.Text("ПК"), Computer, "ic_right", () =>
+                {
+                    identity.SetStartWithPhone(!identity.StartWithPhone);
+                    RenderCurrentPage(animate: false);
+                }),
+            SettingsRow(UiText.Text("Аудиовыход"), AudioChipLabel(), "ic_volume", "ic_right",
+                () => OpenPanel(Panel.AudioOutputs))
+        ));
+
         Section(content, "Windows");
         var installed = File.Exists(Path.Combine(AppContext.BaseDirectory, "unins000.exe"));
         var start = SettingsSwitch("Автозапуск", "ic_monitor", installed && StartupManager.StartsAtLogin(), null,
@@ -47,43 +59,66 @@ internal sealed partial class Dashboard
                 errorNote.Visibility = W.Visibility.Visible;
             }
         };
-        var windows = new C.StackPanel();
-        windows.Children.Add(start);
-        windows.Children.Add(SettingsSwitch("Экономия памяти в трее", "ic_monitor", identity.ReleaseWindow, identity.SetReleaseWindow,
-            UiText.Text("Освобождает окно при закрытии. Связь продолжает работать.")));
-        content.Children.Add(SettingsGroup(windows));
+        content.Children.Add(SettingsGroup(
+            start,
+            SettingsSwitch("Экономия памяти в трее", "ic_monitor", identity.ReleaseWindow, identity.SetReleaseWindow,
+                UiText.Text("Освобождает окно при закрытии. Связь продолжает работать."))
+        ));
         content.Children.Add(errorNote);
+
         Section(content, UiText.Text("Приложение"));
-        var appRows = new C.StackPanel();
-        var language = SettingsRow(UiText.Text("Язык"), identity.Language == "en" ? "English" : "Русский",
-            "ic_language", "ic_right", () => OpenPanel(Panel.Language));
-        language.Tag = new W.CornerRadius(21, 21, 8, 8);
-        appRows.Children.Add(language);
-        var updates = SettingsRow(UiText.Text("Обновления"), UiText.Text("Версия ") + ReleaseUpdates.CurrentVersion.ToString(3),
-            "ic_retry", "ic_right", () => OpenPanel(Panel.Update));
-        updates.Tag = new W.CornerRadius(8);
-        updates.Margin = new W.Thickness(0, 2, 0, 0);
-        appRows.Children.Add(updates);
-        var diagnostics = SettingsRow(UiText.Text("Диагностика"), UiText.Text("Просмотреть или сохранить журнал"),
-            "ic_source", "ic_right", () => OpenPanel(Panel.Diagnostics));
-        diagnostics.Tag = new W.CornerRadius(8, 8, 21, 21);
-        diagnostics.Margin = new W.Thickness(0, 2, 0, 0);
-        appRows.Children.Add(diagnostics);
-        content.Children.Add(SettingsGroup(appRows));
+        content.Children.Add(SettingsGroup(
+            SettingsRow(UiText.Text("Язык"), identity.Language == "en" ? "English" : "Русский",
+                "ic_language", "ic_right", () => OpenPanel(Panel.Language)),
+            SettingsRow(UiText.Text("Обновления"), UiText.Text("Версия ") + ReleaseUpdates.CurrentVersion.ToString(3),
+                "ic_retry", "ic_right", () => OpenPanel(Panel.Update)),
+            SettingsRow(UiText.Text("Диагностика"), UiText.Text("Просмотреть или сохранить журнал"),
+                "ic_source", "ic_right", () => OpenPanel(Panel.Diagnostics))
+        ));
+    }
+
+    private void ShowAudioOutputs(C.StackPanel content)
+    {
+        var devices = AudioOutputs.List();
+        if (devices.Length == 0)
+        {
+            var empty = Text(UiText.Text("Устройства вывода не найдены"), 14, palette.Muted);
+            empty.Margin = new W.Thickness(12);
+            content.Children.Add(SettingsGroup(empty));
+            return;
+        }
+        var items = new W.FrameworkElement[devices.Length];
+        for (int i = 0; i < devices.Length; i++)
+        {
+            var dev = devices[i];
+            items[i] = SettingsRow(dev.Name, dev.IsDefault ? UiText.Text("Активно сейчас") : "", "ic_volume",
+                dev.IsDefault ? "ic_selected" : "ic_unselected", () =>
+                {
+                    if (AudioOutputs.SetDefault(dev.Id))
+                    {
+                        activeAudioName = dev.Name;
+                        UpdateQuickChips();
+                        OpenPanel(Panel.AudioOutputs, animate: false);
+                    }
+                }, dev.IsDefault);
+        }
+        content.Children.Add(SettingsGroup(items));
     }
 
     private void LanguageSettings(C.StackPanel content)
     {
-        var choices = new C.StackPanel();
-        foreach (var (language, name) in new[] { ("ru", "Русский"), ("en", "English") })
+        var choices = new[] { ("ru", "Русский"), ("en", "English") };
+        var items = new W.FrameworkElement[choices.Length];
+        for (int i = 0; i < choices.Length; i++)
         {
+            var (language, name) = choices[i];
             bool selected = identity.Language == language;
             var row = SettingsRow(name, "", "ic_language", selected ? "ic_selected" : "ic_unselected",
                 () => ChangeLanguage(language), selected);
             AutomationProperties.SetItemStatus(row, selected ? UiText.Text("Выбрано") : "");
-            choices.Children.Add(row);
+            items[i] = row;
         }
-        content.Children.Add(SettingsGroup(choices));
+        content.Children.Add(SettingsGroup(items));
     }
 
     private void ChangeLanguage(string language)
@@ -134,6 +169,7 @@ internal sealed partial class Dashboard
 
     private void PaintUpdateNotice()
     {
+        if (updateNotice is null) return;
         updateNotice.Visibility = availableUpdate is null ? W.Visibility.Collapsed : W.Visibility.Visible;
         if (availableUpdate is { } release)
         {
@@ -218,7 +254,7 @@ internal sealed partial class Dashboard
 
     private void PaintUpdatePanel()
     {
-        if (panel != Panel.Update) return;
+        if (panel != Panel.Update || updateDetails is null) return;
         updateDetails.Text = updateStatus.Length > 0 ? updateStatus : availableUpdate is { } update
             ? UiText.Text("Доступна версия ") + update.Version : UiText.Text("Проверка через GitHub Releases");
         updateDetails.Foreground = availableUpdate is not null && updateStatus.Length == 0 ? palette.Accent : palette.Muted;
@@ -281,11 +317,31 @@ internal sealed partial class Dashboard
         }));
     }
 
-    private C.Border SettingsGroup(W.UIElement content) => new()
+    /// <summary>
+    /// Automatically stitches group item CornerRadius and 2px gaps so adjacent rows never collide (matches Android design code).
+    /// </summary>
+    private C.Border SettingsGroup(params W.FrameworkElement[] items)
     {
-        Background = palette.GroupInset, CornerRadius = new W.CornerRadius(25),
-        Padding = new W.Thickness(4), Child = content
-    };
+        var stack = new C.StackPanel();
+        for (int i = 0; i < items.Length; i++)
+        {
+            var item = items[i];
+            if (i > 0) item.Margin = new W.Thickness(0, 2, 0, 0);
+            if (item is C.Button btn)
+            {
+                if (items.Length == 1) btn.Tag = new W.CornerRadius(21);
+                else if (i == 0) btn.Tag = new W.CornerRadius(21, 21, 8, 8);
+                else if (i == items.Length - 1) btn.Tag = new W.CornerRadius(8, 8, 21, 21);
+                else btn.Tag = new W.CornerRadius(8);
+            }
+            stack.Children.Add(item);
+        }
+        return new C.Border
+        {
+            Background = palette.GroupInset, CornerRadius = new W.CornerRadius(25),
+            Padding = new W.Thickness(4), Child = stack
+        };
+    }
 
     private C.Button SettingsRow(string title, string detail, string icon, string indicator, Action choose, bool selected = false)
     {

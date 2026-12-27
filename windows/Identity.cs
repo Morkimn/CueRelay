@@ -43,6 +43,7 @@ internal sealed class Identity : IDisposable
     public bool ShowArtwork { get { lock (gate) return preferences.ShowArtwork; } }
     public bool ReleaseWindow { get { lock (gate) return preferences.ReleaseWindow; } }
     public bool ReduceMotion { get { lock (gate) return preferences.ReduceMotion; } }
+    public bool DynamicAccent { get { lock (gate) return preferences.DynamicAccent; } }
     public string Language { get { lock (gate) return preferences.Language; } }
     public bool StartWithPhone { get { lock (gate) return preferences.StartWithPhone; } }
     public string PhoneName { get { lock (gate) return preferences.PhoneName; } }
@@ -168,6 +169,7 @@ internal sealed class Identity : IDisposable
     public void SetShowArtwork(bool enabled) { lock (gate) Save(preferences with { ShowArtwork = enabled }); }
     public void SetReleaseWindow(bool enabled) { lock (gate) Save(preferences with { ReleaseWindow = enabled }); }
     public void SetReduceMotion(bool enabled) { lock (gate) Save(preferences with { ReduceMotion = enabled }); }
+    public void SetDynamicAccent(bool enabled) { lock (gate) Save(preferences with { DynamicAccent = enabled }); }
     public void SetLanguage(string language)
     {
         lock (gate) Save(preferences with { Language = language == "en" ? "en" : "ru" });
@@ -280,5 +282,5 @@ internal sealed class Identity : IDisposable
     private sealed record Preferences(string Theme = "system", string? TokenHash = null, string Accent = "green",
         string PhoneName = "", string? CandidateHash = null, string CandidateName = "", DateTimeOffset CandidateExpires = default,
         bool StartWithPhone = false, bool SyncAppearance = true, bool ShowArtwork = true, bool ReleaseWindow = false,
-        bool ReduceMotion = false, string Language = "ru");
+        bool ReduceMotion = false, string Language = "ru", bool DynamicAccent = false);
 }

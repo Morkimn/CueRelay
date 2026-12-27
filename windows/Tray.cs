@@ -10,6 +10,8 @@ internal sealed class Tray : IDisposable
     private readonly Forms.NotifyIcon icon;
     private readonly Icon brand;
     private readonly Forms.ContextMenuStrip menu;
+    private readonly Forms.ToolStripMenuItem nowPlayingItem, playPauseItem, nextTrackItem, openItem, exitItem;
+    private readonly Forms.ToolStripSeparator mediaSeparator;
     private readonly RegisteredWaitHandle showSignal, stopSignal;
     private readonly Identity identity;
     private readonly Media media;
@@ -27,14 +29,35 @@ internal sealed class Tray : IDisposable
         using (var stream = typeof(Tray).Assembly.GetManifestResourceStream("CueRelay.Icon")!)
         using (var iconResource = new Icon(stream))
             brand = (Icon)iconResource.Clone();
+
         menu = new Forms.ContextMenuStrip();
-        menu.Items.Add(UiText.Text("Открыть CueRelay"), null, (_, _) => ShowWindow());
-        menu.Items.Add(UiText.Text("Выйти"), null, (_, _) => Stop());
+        nowPlayingItem = new Forms.ToolStripMenuItem { Enabled = false };
+        playPauseItem = new Forms.ToolStripMenuItem("", null, (_, _) => SendActive("toggle"));
+        nextTrackItem = new Forms.ToolStripMenuItem("", null, (_, _) => SendActive("next"));
+        mediaSeparator = new Forms.ToolStripSeparator();
+        openItem = new Forms.ToolStripMenuItem(UiText.Text("Открыть CueRelay"), null, (_, _) => ShowWindow());
+        exitItem = new Forms.ToolStripMenuItem(UiText.Text("Выйти"), null, (_, _) => Stop());
+        menu.Items.AddRange([nowPlayingItem, playPauseItem, nextTrackItem, mediaSeparator, openItem, exitItem]);
+
         menu.Opening += (_, _) =>
         {
-            menu.Items[0].Text = UiText.Text("Открыть CueRelay");
-            menu.Items[1].Text = UiText.Text("Выйти");
+            var source = ActiveSource();
+            bool hasSource = source is not null;
+            nowPlayingItem.Visible = playPauseItem.Visible = nextTrackItem.Visible = mediaSeparator.Visible = hasSource;
+            if (source is not null)
+            {
+                var label = string.IsNullOrWhiteSpace(source.Title) ? source.App : source.Title;
+                if (label.Length > 36) label = label[..35] + "…";
+                nowPlayingItem.Text = label;
+                playPauseItem.Text = source.Playing ? UiText.Text("Пауза") : UiText.Text("Воспроизвести");
+                playPauseItem.Enabled = source.Toggle;
+                nextTrackItem.Text = UiText.Text("Следующий трек");
+                nextTrackItem.Enabled = source.Next;
+            }
+            openItem.Text = UiText.Text("Открыть CueRelay");
+            exitItem.Text = UiText.Text("Выйти");
         };
+
         icon = new Forms.NotifyIcon { Text = Program.Title, Icon = brand, Visible = true, ContextMenuStrip = menu };
         icon.DoubleClick += (_, _) => ShowWindow();
         showSignal = ThreadPool.RegisterWaitForSingleObject(open,
@@ -42,6 +65,23 @@ internal sealed class Tray : IDisposable
         stopSignal = ThreadPool.RegisterWaitForSingleObject(stop,
             (_, _) => desktop.Dispatcher.BeginInvoke(new Action(Stop)), null, Timeout.Infinite, true);
         if (!background) ShowWindow();
+    }
+
+    private Source? ActiveSource()
+    {
+        var state = media.Current;
+        return state.Sources.FirstOrDefault(s => s.Id == state.Current) ?? state.Sources.FirstOrDefault();
+    }
+
+    private void SendActive(string action)
+    {
+        var source = ActiveSource();
+        if (source is null) return;
+        _ = Task.Run(async () =>
+        {
+            try { await media.SendLocal(source.Id, action); }
+            catch { }
+        });
     }
 
     private void ShowWindow()
@@ -88,5 +128,4 @@ internal sealed class Tray : IDisposable
         menu.Dispose();
         brand.Dispose();
     }
-
 }
