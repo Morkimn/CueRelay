@@ -24,8 +24,11 @@ import org.json.JSONObject;
 final class TvLink {
     static final int PORT = BuildProfile.PORT + 10;
     static final String STORAGE = "tv-connection";
+    static final String SERVICE_TYPE = "_cuerelaytv._tcp.";
     static final String TLS = "TLSv1.2";
     private static final SecureRandom RANDOM = new SecureRandom();
+
+    static String serviceName(String fingerprint) { return "tv-" + fingerprint.substring(0, 16); }
 
     static Pairing invitation(String text) {
         if (text == null || text.length() > 900) throw new IllegalArgumentException();
@@ -104,7 +107,11 @@ final class TvLink {
     }
 
     JSONObject exchange(String operation, JSONObject command) throws Exception {
-        String address = connection.addresses.get(0);
+        return exchange(operation, command, null);
+    }
+
+    JSONObject exchange(String operation, JSONObject command, String overrideAddress) throws Exception {
+        String address = Pairing.localAddress(overrideAddress) ? overrideAddress : connection.addresses.get(0);
         if (!Pairing.localAddress(address) || connection.port != PORT) throw new IOException("Invalid TV");
         Network network = networkFor(address);
         try (Socket tcp = network == null ? new Socket() : network.getSocketFactory().createSocket()) {

@@ -95,12 +95,9 @@ public final class MainActivity extends Activity {
     private View dockSurface, widgetFab, tvFab;
     private TvController tv;
     private boolean tvMode;
-    private View tvPad, tvPower;
-    private FrameLayout tvRing;
-    private int tvRingLimit;
+    private View tvPower;
+    private TvRemotePad tvRemotePad;
     private ImageView tvLike, tvDislike;
-    private TextView tvPadNote;
-    private final java.util.List<View> tvKeys = new java.util.ArrayList<>();
     private DockTouch pageDock;
     private PageDrag pageDrag;
     private LinearLayout timelinePanel;
@@ -166,7 +163,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onResume() {
         super.onResume();
-        if (BuildProfile.DEV) SpenProbe.activity(this, true);
+        SpenProbe.activity(this, true);
         tv.polling(tvMode);
         updates.checkIfDue();
         if (PhoneLink.connection(this) != null) {
@@ -177,7 +174,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onPause() {
-        if (BuildProfile.DEV) SpenProbe.activity(this, false);
+        SpenProbe.activity(this, false);
         tv.polling(false);
         if (pageDrag != null) completeDrag(pageDrag);
         dismissVolume();
@@ -248,7 +245,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
-        if (BuildProfile.DEV && SpenProbe.handleAirAction(this, event, this::sendSpenCommand)) return true;
+        if (SpenProbe.handleAirAction(this, event, this::sendSpenCommand)) return true;
         int key = event.getKeyCode();
         if (key != KeyEvent.KEYCODE_VOLUME_UP && key != KeyEvent.KEYCODE_VOLUME_DOWN)
             return super.dispatchKeyEvent(event);
@@ -414,10 +411,8 @@ public final class MainActivity extends Activity {
     private void render(Point origin) {
         widgetFab = null;
         tvFab = null;
-        tvPad = null;
-        tvRing = null;
+        tvRemotePad = null;
         tvPower = null;
-        tvKeys.clear();
         pageDock = null;
         dismissVolume();
         volumeButton = null;
@@ -866,106 +861,19 @@ public final class MainActivity extends Activity {
     }
 
     private void addTvPad() {
-        LinearLayout pad = column();
-        tvPad = pad;
-        pad.setGravity(Gravity.CENTER_HORIZONTAL);
-        LinearLayout.LayoutParams padSize = new LinearLayout.LayoutParams(-1, -2);
-        padSize.topMargin = dp(18);
-        content.addView(pad, padSize);
-        android.content.res.Configuration config = getResources().getConfiguration();
-        int diameter = Math.min(340, Math.min(config.screenWidthDp - 58, Math.max(156, config.screenHeightDp - 484)));
-        FrameLayout ring = new FrameLayout(this);
-        tvRing = ring;
-        tvRingLimit = diameter;
-        ring.setBackground(shape(raised, diameter));
-        pad.addView(ring, new LinearLayout.LayoutParams(dp(diameter), dp(diameter)));
-        int centerSize = Math.round(diameter * .39f);
-        int edgeSize = (diameter - centerSize) / 2;
-        placeTvKey(ring, R.drawable.ic_right, -90, "Вверх", "up", Gravity.TOP | Gravity.CENTER_HORIZONTAL, edgeSize);
-        placeTvKey(ring, R.drawable.ic_left, 0, "Влево", "left", Gravity.START | Gravity.CENTER_VERTICAL, edgeSize);
-        placeTvKey(ring, R.drawable.ic_right, 0, "Вправо", "right", Gravity.END | Gravity.CENTER_VERTICAL, edgeSize);
-        placeTvKey(ring, R.drawable.ic_right, 90, "Вниз", "down", Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, edgeSize);
-        TextView select = label("OK", 21, accent, true);
-        select.setGravity(Gravity.CENTER);
-        select.setContentDescription(tr("Выбрать"));
-        select.setBackground(ripple(Appearance.mix(raised, accent, .22), centerSize));
-        select.setOnClickListener(v -> tv.navigate("select"));
-        springPress(select);
-        ring.addView(select, new FrameLayout.LayoutParams(dp(centerSize), dp(centerSize), Gravity.CENTER));
-        tvKeys.add(select);
-
-        LinearLayout actions = row();
-        actions.setGravity(Gravity.CENTER);
-        actions.setPadding(dp(4), dp(4), dp(4), dp(4));
-        actions.setBackground(shape(raised, 30));
-        gap(pad, 13);
-        LinearLayout.LayoutParams actionsSize = new LinearLayout.LayoutParams(-1, -2);
-        actionsSize.setMargins(dp(4), 0, dp(4), 0);
-        pad.addView(actions, actionsSize);
-        addTvSystemKey(actions, R.drawable.ic_left, "Назад", "back", true);
-        addTvSystemKey(actions, R.drawable.ic_home, "Домой", "home", false);
-        tvPadNote = label(tr("Включи навигацию в настройках CueRelay на телевизоре."), 13, dim, false);
-        tvPadNote.setGravity(Gravity.CENTER);
-        tvPadNote.setPadding(0, dp(12), 0, 0);
-        pad.addView(tvPadNote);
+        tvRemotePad = new TvRemotePad(this, kit, dim, tv::navigate);
+        tvRemotePad.attachTo(content);
         refreshTvPad();
     }
 
     private void fitTvRing(boolean timeline) {
-        if (tvRing == null) return;
-        int diameter = timeline ? Math.max(156, tvRingLimit - 35) : tvRingLimit;
-        android.view.ViewGroup.LayoutParams outer = tvRing.getLayoutParams();
-        if (outer.width == dp(diameter)) return;
-        outer.width = outer.height = dp(diameter);
-        tvRing.setLayoutParams(outer);
-        int center = Math.round(diameter * .39f), edge = (diameter - center) / 2;
-        for (int i = 0; i < tvRing.getChildCount(); i++) {
-            View key = tvRing.getChildAt(i);
-            android.view.ViewGroup.LayoutParams size = key.getLayoutParams();
-            size.width = size.height = dp(i == 4 ? center : edge);
-            key.setLayoutParams(size);
-            if (i != 4) {
-                int padding = dp((edge - 28) / 2);
-                key.setPadding(padding, padding, padding, padding);
-            }
-        }
-    }
-
-    private void addTvSystemKey(LinearLayout actions, int glyph, String label, String command, boolean first) {
-        ImageView key = tvKey(glyph, 0, label, command, 14);
-        boolean roundLeft = first != (getResources().getConfiguration().getLayoutDirection() == View.LAYOUT_DIRECTION_RTL);
-        int left = roundLeft ? 26 : 12, right = roundLeft ? 12 : 26;
-        key.setBackground(ripple(corners(Appearance.mix(raised, accent, .10), left, right, right, left)));
-        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(0, dp(56), 1);
-        size.setMarginStart(first ? 0 : dp(4));
-        actions.addView(key, size);
-    }
-
-    private void placeTvKey(FrameLayout ring, int glyph, int rotation, String label, String key, int gravity, int size) {
-        ImageView button = tvKey(glyph, rotation, label, key, (size - 28) / 2);
-        ring.addView(button, new FrameLayout.LayoutParams(dp(size), dp(size), gravity));
-    }
-
-    private ImageView tvKey(int glyph, int rotation, String label, String key, int padding) {
-        ImageView button = icon(glyph, tr(label), text, padding);
-        button.setRotation(rotation);
-        button.setBackground(ripple(Color.TRANSPARENT, 28));
-        button.setOnClickListener(v -> tv.navigate(key));
-        springPress(button);
-        tvKeys.add(button);
-        return button;
+        if (tvRemotePad != null) tvRemotePad.fit(timeline);
     }
 
     private void refreshTvPad() {
         if (tvPower != null && tvPower.isEnabled() != tv.powerMenu) enabled(tvPower, tv.powerMenu);
-        if (tvPad == null) return;
-        int visibility = Pairing.prefs(this).getBoolean("tv-navigation-pad", true) ? View.VISIBLE : View.GONE;
-        tvPad.setVisibility(visibility);
-        tvPadNote.setVisibility(tv.playback != null && !tv.navigation ? View.VISIBLE : View.GONE);
-        for (View key : tvKeys)
-            if (key.isEnabled() != tv.navigation) enabled(key, tv.navigation);
+        if (tvRemotePad != null) tvRemotePad.refresh(tv);
     }
-
     private void addVolume(FrameLayout playbackRow) {
         adjustingVolume = false;
         String volumeLabel = tr(tvMode ? "Громкость телевизора" : "Громкость компьютера");
@@ -1338,7 +1246,7 @@ public final class MainActivity extends Activity {
             section(list, tr("Плеер"));
             settingSwitch(settingsGroup(list), R.drawable.ic_tv, tr("Показывать кнопки навигации"), "tv-navigation-pad",
                 Pairing.prefs(this).getBoolean("tv-navigation-pad", true));
-            if (BuildProfile.DEV) {
+            if (true) {
                 menuRow(settingsGroup(list), R.drawable.ic_settings, "S Pen Remote", tr("Жесты и кнопка пера"), false, this::spenSettings);
             }
         }, this::closePanel);

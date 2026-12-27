@@ -65,7 +65,7 @@ final class SpenProbe {
     private static final Gesture[] GESTURES = Gesture.values();
 
     static boolean enabled(Context context) {
-        return BuildProfile.DEV && Pairing.prefs(context).getBoolean(PREFERENCE, false);
+        return Pairing.prefs(context).getBoolean(PREFERENCE, false);
     }
 
     static boolean handleAirAction(Context context, KeyEvent key, java.util.function.Consumer<Gesture> received) {
@@ -105,7 +105,7 @@ final class SpenProbe {
             keyguard != null && keyguard.isKeyguardLocked() ? "locked" : "unlocked";
         String entry = event + "_" + (activityResumed ? "resumed" : "paused") + "_" + state;
         Diagnostics.record(context, "spen", entry, null);
-        Log.i("CueRelaySpen", entry);
+        if (BuildProfile.DEV) Log.i("CueRelaySpen", entry);
     }
 
     private SpenProbe() { }

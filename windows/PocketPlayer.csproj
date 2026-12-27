@@ -10,12 +10,13 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>CueRelay</AssemblyName>
-    <Version>0.8.0</Version>
+    <Version>0.9.0</Version>
     <Product>CueRelay</Product>
     <ApplicationIcon>CueRelay.ico</ApplicationIcon>
     <DefineConstants Condition="'$(CueRelayDevelopment)' == 'true'">$(DefineConstants);CUERELAY_DEV</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo"><_Parameter1>CueRelay.Tests</_Parameter1></AssemblyAttribute>
     <PackageReference Include="QRCoder" Version="1.7.0" />
     <None Include="..\licenses\QRCoder-LICENSE.txt" Link="licenses\QRCoder-LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
     <None Include="..\licenses\GoogleSans-OFL.txt" Link="licenses\GoogleSans-OFL.txt" CopyToPublishDirectory="PreserveNewest" />

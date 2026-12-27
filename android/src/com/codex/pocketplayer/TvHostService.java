@@ -55,6 +55,8 @@ public final class TvHostService extends Service {
     private volatile SSLServerSocket server;
     private volatile SSLSocket active;
     private volatile boolean running = true;
+    private android.net.nsd.NsdManager nsd;
+    private android.net.nsd.NsdManager.RegistrationListener nsdRegistration;
     private PhoneMedia.Exchange media;
     private String address, fingerprint, invitation;
     private long expires;
@@ -185,6 +187,7 @@ public final class TvHostService extends Service {
                 listener.setEnabledProtocols(new String[]{TvLink.TLS});
                 listener.bind(new InetSocketAddress(InetAddress.getByName(ip), TvLink.PORT), 8);
                 synchronized (this) { address = ip; fingerprint = pin; }
+                registerDiscovery(pin);
                 while (running) {
                     try (SSLSocket peer = (SSLSocket) listener.accept()) {
                         active = peer;
@@ -267,15 +270,16 @@ public final class TvHostService extends Service {
             if (!navigation || command == null || !navigate(command.optString("key")))
                 return new JSONObject().put("error", "unavailable");
         }
-        JSONObject state = media.report().put("navigation", navigation)
-            .put("powerMenu", navigation && controls.supportsPowerMenu());
         if ("command".equals(operation)) {
             JSONObject command = request.optJSONObject("command");
+            // Ensure active sessions are indexed before applying the command, then return fresh post-command state.
+            media.report();
             if (command == null || !media.apply(new JSONObject().put("commands", new JSONArray().put(command))))
                 return new JSONObject().put("error", "unavailable");
         } else if (!"state".equals(operation) && !"navigation".equals(operation)) return denied;
         if (!"state".equals(operation)) TvFeedback.pulse(this);
-        return state;
+        return media.report().put("navigation", navigation)
+            .put("powerMenu", navigation && controls.supportsPowerMenu());
     }
 
     private static String controllerName(JSONObject request) {
@@ -301,9 +305,31 @@ public final class TvHostService extends Service {
         return TvLink.digest(token.getBytes(StandardCharsets.US_ASCII));
     }
 
+    private void registerDiscovery(String pin) {
+        try {
+            nsd = getSystemService(android.net.nsd.NsdManager.class);
+            if (nsd == null) return;
+            android.net.nsd.NsdServiceInfo info = new android.net.nsd.NsdServiceInfo();
+            info.setServiceName(TvLink.serviceName(pin));
+            info.setServiceType(TvLink.SERVICE_TYPE);
+            info.setPort(TvLink.PORT);
+            nsdRegistration = new android.net.nsd.NsdManager.RegistrationListener() {
+                @Override public void onServiceRegistered(android.net.nsd.NsdServiceInfo service) { }
+                @Override public void onRegistrationFailed(android.net.nsd.NsdServiceInfo service, int code) { }
+                @Override public void onServiceUnregistered(android.net.nsd.NsdServiceInfo service) { }
+                @Override public void onUnregistrationFailed(android.net.nsd.NsdServiceInfo service, int code) { }
+            };
+            nsd.registerService(info, android.net.nsd.NsdManager.PROTOCOL_DNS_SD, nsdRegistration);
+        } catch (RuntimeException ignored) { nsdRegistration = null; }
+    }
+
     @Override public void onDestroy() {
         running = false;
         instance = null;
+        if (nsd != null && nsdRegistration != null) {
+            try { nsd.unregisterService(nsdRegistration); } catch (RuntimeException ignored) { }
+            nsdRegistration = null;
+        }
         try { if (server != null) server.close(); } catch (java.io.IOException ignored) {}
         try { if (active != null) active.close(); } catch (java.io.IOException ignored) {}
         worker.shutdownNow();

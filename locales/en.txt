@@ -300,3 +300,6 @@ Windows не смогла сохранить привязку. Проверь д
 Взмах вниз|Swipe down
 Круг против часовой стрелки|Counterclockwise circle
 Круг по часовой стрелке|Clockwise circle
+В сети|Online
+Не в сети|Offline
+В сети · управление выкл.|Online · control off

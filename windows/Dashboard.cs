@@ -75,6 +75,7 @@ internal sealed partial class Dashboard : W.Window
     private W.Point? appearanceOrigin;
     private long revision = -1;
     private bool paired, playing, firstShow = true, exiting;
+    private string lastPhoneStatus = "";
 
     public Dashboard(Identity identity, Media media, PhoneRemote phone)
     {
@@ -159,9 +160,14 @@ internal sealed partial class Dashboard : W.Window
                 args.Handled = true;
                 return;
             }
-            if (args.Key != I.Key.Escape || panel == Panel.None) return;
-            DismissPanel();
-            args.Handled = true;
+            if (args.Key == I.Key.Escape && panel != Panel.None)
+            {
+                DismissPanel();
+                args.Handled = true;
+                return;
+            }
+            if (panel == Panel.None && !volumePopup.IsOpen && HandlePlaybackShortcut(args))
+                args.Handled = true;
         };
         Deactivated += (_, _) => CloseVolume();
         SourceInitialized += (_, _) => palette.ApplyTitleBar(this);
@@ -427,7 +433,9 @@ internal sealed partial class Dashboard : W.Window
             if (open != Panel.None) OpenPanel(open, animate: false);
             if (old is not null && origin is W.Point hit) Reveal(old, hit);
         }
-        if (paired != identity.Paired || (paired && DeviceTitle() != deviceName.Text)) ReadDevice();
+        var phoneStatus = phoneTarget.ReadState().Status;
+        if (paired != identity.Paired || (paired && (DeviceTitle() != deviceName.Text || phoneStatus != lastPhoneStatus)))
+            ReadDevice();
         if (panel == Panel.Pairing && payload is not null && !identity.Pairing)
         {
             payload = null;
@@ -447,11 +455,64 @@ internal sealed partial class Dashboard : W.Window
     private void ReadDevice()
     {
         paired = identity.Paired;
+        lastPhoneStatus = paired ? phoneTarget.ReadState().Status : "";
         deviceName.Text = DeviceTitle();
         deviceName.ToolTip = deviceName.Text;
-        deviceStatus.Text = paired ? UiText.Text("Привязан по сети") : UiText.Text("Привязка по QR");
+        deviceStatus.Text = !paired ? UiText.Text("Привязка по QR") : lastPhoneStatus switch
+        {
+            "ready" => UiText.Text("В сети"),
+            "permission" => UiText.Text("Нет доступа к плеерам"),
+            "off" => UiText.Text("В сети · управление выкл."),
+            _ => UiText.Text("Не в сети")
+        };
         device.Content = paired ? UiText.Text("Управлять") : UiText.Text("Подключить");
         AutomationProperties.SetName(device, (string)device.Content);
+    }
+
+    private bool HandlePlaybackShortcut(I.KeyEventArgs args)
+    {
+        if (I.Keyboard.FocusedElement is C.Primitives.TextBoxBase or C.Slider) return false;
+        bool ctrl = (I.Keyboard.Modifiers & I.ModifierKeys.Control) != 0;
+        switch (args.Key)
+        {
+            case I.Key.Space:
+                if (I.Keyboard.FocusedElement is C.Button) return false;
+                Command("toggle");
+                return true;
+            case I.Key.Left when ctrl:
+                Command("previous");
+                return true;
+            case I.Key.Right when ctrl:
+                Command("next");
+                return true;
+            case I.Key.Left:
+            case I.Key.Right:
+                if (current?.Timeline is { CanSeek: true } track)
+                {
+                    long delta = args.Key == I.Key.Right ? 5000 : -5000;
+                    long target = Math.Clamp(activeTarget.ResolveTimelinePosition(current, track) + delta, track.MinSeekMs, track.MaxSeekMs);
+                    _ = activeTarget.SeekAsync(current, target);
+                    return true;
+                }
+                Command(args.Key == I.Key.Right ? "next" : "previous");
+                return true;
+            case I.Key.Up:
+            case I.Key.Down:
+                if (activeTarget.ReadState().Volume is int level)
+                {
+                    int nextLevel = Math.Clamp(level + (args.Key == I.Key.Up ? 5 : -5), 0, 100);
+                    volumeQuietUntil = Environment.TickCount64 + 600;
+                    syncingVolume = true;
+                    volumeSlider.Value = nextLevel / 100d;
+                    volumeValue.Text = $"{nextLevel}%";
+                    syncingVolume = false;
+                    _ = activeTarget.SetVolumeAsync(nextLevel);
+                    return true;
+                }
+                return false;
+            default:
+                return false;
+        }
     }
 
     private string DeviceTitle() => identity.PhoneName is { Length: > 0 } name ? name : UiText.Text("Телефон");
