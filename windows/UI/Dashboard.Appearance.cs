@@ -33,7 +33,7 @@ internal sealed partial class Dashboard
         bool custom = !identity.DynamicAccent && identity.Accent.StartsWith('#');
         colors.Children.Add(ColorChoice(UiText.Text("Свой цвет"),
             custom ? ThemePalette.Brush(ThemePalette.Seed(identity.Accent)) : palette.Raised,
-            custom, true, () => OpenPanel(Panel.Color)));
+            custom, true, () => OpenSettingsSub(SettingsSubPage.Color)));
         content.Children.Add(new C.Border
         {
             Background = palette.GroupInset, CornerRadius = new W.CornerRadius(24),
@@ -156,7 +156,7 @@ internal sealed partial class Dashboard
         Refresh();
         if (previous != palette) return;
         appearanceOrigin = null;
-        OpenPanel(Panel.Appearance, animate: false);
+        OpenSettingsSub(SettingsSubPage.Appearance, animate: false);
     }
 
     private void CustomColor(C.StackPanel content)
@@ -212,7 +212,7 @@ internal sealed partial class Dashboard
 
         void Apply()
         {
-            OpenPanel(Panel.Appearance, animate: false);
+            OpenSettingsSub(SettingsSubPage.Appearance, animate: false);
             ChooseAppearance(() => { identity.SetDynamicAccent(false); identity.SetAccent($"#{selected:X6}"); });
         }
         var apply = Button(UiText.Text("Применить"), Apply, primary: true);

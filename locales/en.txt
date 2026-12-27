@@ -344,3 +344,9 @@ Windows не смогла сохранить привязку. Проверь д
 Загружаем устройства…|Loading devices…
 ПК недоступен или устройства не найдены|PC unavailable or no devices found
 Подключить телефон|Connect phone
+Компактное плавающее окно|Compact floating window
+Сон · конец трека|Sleep · track end
+В конце текущего трека|At end of current track
+Задать минуты|Set minutes
+Отключить таймер|Turn off timer
+мин|min

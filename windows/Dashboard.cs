@@ -40,55 +40,59 @@ internal sealed partial class Dashboard : W.Window
     private ThemePalette palette;
     private string? dynamicCoverAccent;
     private Page currentPage = Page.Player;
+    private SettingsSubPage settingsSub = SettingsSubPage.Root;
     private bool miniMode;
     private double savedWidth = 765, savedHeight = 582;
+
+    // Sleep timer: either timed (sleepUntilMs > 0) or end-of-track (sleepAtTrackEnd)
     private long sleepUntilMs;
+    private bool sleepAtTrackEnd;
+    private string? sleepTrackSignature;
 
     private C.Grid root = null!;
     private C.Grid? overlay;
-    private C.Border? drawer;
-    private C.ScrollViewer? drawerScroll;
+    private C.Border? modalCard;
     private C.ScrollViewer? pageScroll;
     private C.StackPanel pageHost = null!;
     private C.StackPanel? sourcesHost;
     private string? sourcesSignature;
 
-    private C.Button updateNotice = null!;
-    private C.Button checkUpdateButton = null!, installUpdateButton = null!;
-    private C.TextBlock updateDetails = null!;
+    private C.Button? updateNotice;
+    private C.Button? checkUpdateButton, installUpdateButton;
+    private C.TextBlock? updateDetails;
     private ReleaseUpdates.Release? availableUpdate;
     private string updateStatus = "";
     private bool checkingUpdates, installingUpdate;
     private long nextUpdateCheck;
 
+    private C.Button headerBack = null!;
+    private C.Border brandBadge = null!;
     private C.TextBlock headerTitle = null!, headerSubtitle = null!;
-    private C.Button pcSwitch = null!, phoneSwitch = null!, connectQuickButton = null!, miniToggle = null!;
+    private C.Button pcSwitch = null!, phoneSwitch = null!, connectQuickButton = null!;
     private System.Windows.Shapes.Ellipse phoneDot = null!;
     private C.Button? sleepChip, audioChip;
 
-    private C.TextBlock song = null!, details = null!;
-    private C.Button detailsButton = null!;
-    private C.Image artwork = null!;
-    private W.FrameworkElement artworkPlaceholder = null!;
-    private C.Button previous = null!, toggle = null!, next = null!;
-    private C.Slider seek = null!;
-    private C.Slider volumeSlider = null!;
-    private C.TextBlock volumeValue = null!;
-    private C.Button volumeButton = null!;
-    private C.Primitives.Popup volumePopup = null!;
-    private C.Button dislike = null!, like = null!;
+    private C.TextBlock? song, details;
+    private C.Button? detailsButton;
+    private C.Image? artwork;
+    private W.FrameworkElement? artworkPlaceholder;
+    private C.Button? previous, toggle, next;
+    private C.Slider? seek, volumeSlider;
+    private C.TextBlock? volumeValue;
+    private C.Button? volumeButton;
+    private C.Primitives.Popup? volumePopup;
+    private C.Button? dislike, like;
     private readonly DispatcherTimer volumeCommit = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private readonly DispatcherTimer volumeDismiss = new() { Interval = TimeSpan.FromMilliseconds(180) };
     private bool syncingVolume, keyboardVolume;
     private long volumeQuietUntil;
-    private C.StackPanel timelinePanel = null!;
-    private C.TextBlock elapsed = null!, duration = null!;
-    private W.FrameworkElement playGlyph = null!;
+    private C.StackPanel? timelinePanel;
+    private C.TextBlock? elapsed, duration;
+    private W.FrameworkElement? playGlyph;
     private readonly Dictionary<Page, C.Button> dockButtons = new();
-    private readonly Dictionary<Panel, double> settingsOffsets = new();
 
     private Source? current, seeking;
-    private Panel panel;
+    private Modal modal;
     private string? payload, artKey;
     private Identity.PairAttempt? displayedAttempt;
     private (string PairKey, string DeviceName)? unpairTarget;
@@ -110,13 +114,15 @@ internal sealed partial class Dashboard : W.Window
         volumeDismiss.Tick += (_, _) =>
         {
             volumeDismiss.Stop();
-            if (!volumeButton.IsMouseOver && volumePopup.Child is { IsMouseOver: false, IsMouseCaptureWithin: false } child &&
+            if (volumeButton is not null && !volumeButton.IsMouseOver &&
+                volumePopup?.Child is { IsMouseOver: false, IsMouseCaptureWithin: false } child &&
                 (!keyboardVolume || !child.IsKeyboardFocusWithin))
                 CloseVolume();
         };
         volumeCommit.Tick += async (_, _) =>
         {
             volumeCommit.Stop();
+            if (volumeSlider is null) return;
             int level = (int)Math.Round(volumeSlider.Value * 100);
             try { await activeTarget.SetVolumeAsync(level); }
             catch (Exception error) { Diagnostics.Record("volume", "set_failed", error); }
@@ -156,7 +162,7 @@ internal sealed partial class Dashboard : W.Window
             {
                 timer.Stop();
                 CloseVolume();
-                ClosePanel(animate: false);
+                CloseModal(animate: false);
             }
         };
         Closing += (_, args) =>
@@ -178,18 +184,24 @@ internal sealed partial class Dashboard : W.Window
             {
                 bool restoreFocus = volumePopup.Child.IsKeyboardFocusWithin;
                 CloseVolume();
-                if (restoreFocus) volumeButton.Focus();
+                if (restoreFocus) volumeButton?.Focus();
                 args.Handled = true;
                 return;
             }
-            if (args.Key == I.Key.Escape && panel != Panel.None)
+            if (args.Key == I.Key.Escape && modal != Modal.None)
             {
-                DismissPanel();
+                DismissModal();
                 args.Handled = true;
                 return;
             }
-            if (panel == Panel.None && (volumePopup is null || !volumePopup.IsOpen) &&
-                currentPage == Page.Player && HandlePlaybackShortcut(args))
+            if (args.Key == I.Key.Escape && currentPage == Page.Settings && settingsSub != SettingsSubPage.Root)
+            {
+                NavigateSettingsBack();
+                args.Handled = true;
+                return;
+            }
+            if (modal == Modal.None && (volumePopup is null || !volumePopup.IsOpen) &&
+                (currentPage == Page.Player || miniMode) && HandlePlaybackShortcut(args))
                 args.Handled = true;
         };
         Deactivated += (_, _) => CloseVolume();
@@ -198,18 +210,32 @@ internal sealed partial class Dashboard : W.Window
 
     public void CloseProgram() { exiting = true; Close(); }
 
+    public void ToggleMiniMode() => SetMiniMode(!miniMode);
+
     private ThemePalette ResolvePalette() =>
         ThemePalette.Resolve(identity, identity.DynamicAccent ? dynamicCoverAccent : null);
 
+    private void ClearPlayerRefs()
+    {
+        song = details = elapsed = duration = volumeValue = null;
+        detailsButton = previous = toggle = next = volumeButton = dislike = like = updateNotice = sleepChip = audioChip = null;
+        artwork = null;
+        artworkPlaceholder = playGlyph = null;
+        seek = volumeSlider = null;
+        timelinePanel = null;
+        volumePopup = null;
+        checkUpdateButton = installUpdateButton = null;
+        updateDetails = null;
+    }
+
     private void Build()
     {
-        if (volumePopup is not null) CloseVolume();
+        CloseVolume();
         volumeCommit.Stop();
         volumeQuietUntil = 0;
+        ClearPlayerRefs();
         sourcesHost = null;
         sourcesSignature = null;
-        sleepChip = null;
-        audioChip = null;
 
         root = new C.Grid { Background = palette.Background };
         Content = root;
@@ -264,7 +290,7 @@ internal sealed partial class Dashboard : W.Window
 
     private C.DockPanel BuildHeader()
     {
-        var header = new C.DockPanel { LastChildFill = true, MinHeight = 52 };
+        var header = new C.DockPanel { LastChildFill = true, MinHeight = 50 };
 
         var rightControls = new C.StackPanel
         {
@@ -272,7 +298,6 @@ internal sealed partial class Dashboard : W.Window
             VerticalAlignment = W.VerticalAlignment.Center
         };
 
-        // Segmented target switcher [ ПК | Телефон ] — eliminates button duplication and clarifies active device
         var switcher = new C.Border
         {
             Background = palette.Raised,
@@ -296,23 +321,24 @@ internal sealed partial class Dashboard : W.Window
         SpringPress(connectQuickButton);
         rightControls.Children.Add(connectQuickButton);
 
-        miniToggle = IconButton(UiText.Text("Мини-плеер поверх окон"), "ic_monitor", 38, 38, false, () => ToggleMiniMode(true));
-        miniToggle.Tag = new W.CornerRadius(14);
-        miniToggle.Margin = new W.Thickness(8, 0, 0, 0);
-        SpringPress(miniToggle);
-        rightControls.Children.Add(miniToggle);
-
         C.DockPanel.SetDock(rightControls, C.Dock.Right);
         header.Children.Add(rightControls);
 
         var brand = new C.StackPanel { Orientation = C.Orientation.Horizontal, VerticalAlignment = W.VerticalAlignment.Center };
-        brand.Children.Add(new C.Border
+        headerBack = IconButton(UiText.Text("Назад"), "ic_left", 40, 40, false, NavigateSettingsBack);
+        headerBack.Tag = new W.CornerRadius(14);
+        headerBack.Visibility = W.Visibility.Collapsed;
+        brand.Children.Add(headerBack);
+
+        brandBadge = new C.Border
         {
             Width = 44, Height = 44, CornerRadius = new W.CornerRadius(14), Background = palette.Accent,
             Child = Glyph(Logo, palette.OnAccent, 24),
-        });
+        };
+        brand.Children.Add(brandBadge);
+
         var brandText = new C.StackPanel { Margin = new W.Thickness(12, 0, 12, 0), VerticalAlignment = W.VerticalAlignment.Center };
-        headerTitle = Text(Program.Title, 26, palette.Text, true);
+        headerTitle = Text(Program.Title, 25, palette.Text, true);
         headerTitle.TextTrimming = W.TextTrimming.CharacterEllipsis;
         brandText.Children.Add(headerTitle);
         headerSubtitle = Text(Environment.MachineName, 12, palette.Muted);
@@ -354,11 +380,17 @@ internal sealed partial class Dashboard : W.Window
     {
         if (currentPage == destination)
         {
-            if (destination == Page.Player && toggle is not null) toggle.Focus();
+            if (destination == Page.Settings && settingsSub != SettingsSubPage.Root)
+            {
+                OpenSettingsSub(SettingsSubPage.Root);
+                return;
+            }
+            if (destination == Page.Player) toggle?.Focus();
             return;
         }
         CloseVolume();
         currentPage = destination;
+        if (destination != Page.Settings) settingsSub = SettingsSubPage.Root;
         PaintDock();
         RenderCurrentPage(animate: true);
         if (currentPage == Page.Player)
@@ -370,29 +402,55 @@ internal sealed partial class Dashboard : W.Window
         }
     }
 
+    private void OpenSettingsSub(SettingsSubPage sub, bool animate = true)
+    {
+        currentPage = Page.Settings;
+        settingsSub = sub;
+        PaintDock();
+        RenderCurrentPage(animate);
+    }
+
+    private void NavigateSettingsBack()
+    {
+        if (settingsSub == SettingsSubPage.Color) OpenSettingsSub(SettingsSubPage.Appearance);
+        else if (settingsSub != SettingsSubPage.Root) OpenSettingsSub(SettingsSubPage.Root);
+    }
+
     private void RenderCurrentPage(bool animate)
     {
+        CloseVolume();
+        ClearPlayerRefs();
         pageHost.Children.Clear();
         sourcesHost = null;
         sourcesSignature = null;
-        sleepChip = null;
-        audioChip = null;
+
+        bool inSettingsSub = currentPage == Page.Settings && settingsSub != SettingsSubPage.Root;
+        headerBack.Visibility = inSettingsSub ? W.Visibility.Visible : W.Visibility.Collapsed;
+        brandBadge.Visibility = inSettingsSub ? W.Visibility.Collapsed : W.Visibility.Visible;
 
         headerTitle.Text = currentPage switch
         {
             Page.Sources => UiText.Text("Источники"),
-            Page.Settings => UiText.Text("Настройки"),
+            Page.Settings => settingsSub switch
+            {
+                SettingsSubPage.Appearance => UiText.Text("Оформление"),
+                SettingsSubPage.Color => UiText.Text("Свой цвет"),
+                SettingsSubPage.Language => UiText.Text("Язык"),
+                SettingsSubPage.Update => UiText.Text("Обновления"),
+                SettingsSubPage.Diagnostics => UiText.Text("Диагностика"),
+                SettingsSubPage.AudioOutputs => UiText.Text("Аудиовыход"),
+                SettingsSubPage.Device => UiText.Text("Телефон"),
+                _ => UiText.Text("Настройки")
+            },
             _ => Program.Title
         };
-        if (miniToggle is not null)
-            miniToggle.Visibility = currentPage == Page.Player ? W.Visibility.Visible : W.Visibility.Collapsed;
 
         switch (currentPage)
         {
             case Page.Player:
                 pageHost.Children.Add(BuildPlayerCard());
                 pageHost.Children.Add(BuildQuickBar());
-                updateNotice = Button("", () => OpenPanel(Panel.Update), primary: true);
+                updateNotice = Button("", () => OpenSettingsSub(SettingsSubPage.Update), primary: true);
                 updateNotice.Margin = new W.Thickness(0, 12, 0, 0);
                 updateNotice.HorizontalAlignment = W.HorizontalAlignment.Center;
                 pageHost.Children.Add(updateNotice);
@@ -404,7 +462,17 @@ internal sealed partial class Dashboard : W.Window
                 RenderSourcesPage();
                 break;
             case Page.Settings:
-                RenderSettingsPage(pageHost);
+                switch (settingsSub)
+                {
+                    case SettingsSubPage.Root: RenderSettingsPage(pageHost); break;
+                    case SettingsSubPage.Appearance: AppearanceSettings(pageHost); break;
+                    case SettingsSubPage.Color: CustomColor(pageHost); break;
+                    case SettingsSubPage.Language: LanguageSettings(pageHost); break;
+                    case SettingsSubPage.Update: ShowUpdates(pageHost); break;
+                    case SettingsSubPage.Diagnostics: ShowDiagnostics(pageHost); break;
+                    case SettingsSubPage.AudioOutputs: ShowAudioOutputs(pageHost); break;
+                    case SettingsSubPage.Device: ManageDevice(pageHost); break;
+                }
                 break;
         }
 
@@ -447,7 +515,6 @@ internal sealed partial class Dashboard : W.Window
         song.Margin = new W.Thickness(0, 4, 0, 0);
         playerDetails.Children.Add(song);
 
-        // Clickable source/artist line (matches Android's "Artist · App ›" jumping straight to Sources page)
         details = Text("", 13, palette.Muted);
         details.TextTrimming = W.TextTrimming.CharacterEllipsis;
         detailsButton = Button("", () => NavigatePage(Page.Sources));
@@ -513,7 +580,7 @@ internal sealed partial class Dashboard : W.Window
             Margin = new W.Thickness(0, 14, 0, 0)
         };
 
-        sleepChip = Button(SleepTimerLabel(), CycleSleepTimer);
+        sleepChip = Button(SleepTimerLabel(), () => OpenModal(Modal.SleepTimer));
         sleepChip.Tag = new W.CornerRadius(16);
         sleepChip.MinHeight = 36;
         sleepChip.Padding = new W.Thickness(13, 5, 13, 5);
@@ -522,7 +589,7 @@ internal sealed partial class Dashboard : W.Window
         SpringPress(sleepChip);
         bar.Children.Add(sleepChip);
 
-        audioChip = Button(AudioChipLabel(), () => OpenPanel(Panel.AudioOutputs));
+        audioChip = Button(AudioChipLabel(), () => OpenSettingsSub(SettingsSubPage.AudioOutputs));
         audioChip.Tag = new W.CornerRadius(16);
         audioChip.MinHeight = 36;
         audioChip.Padding = new W.Thickness(13, 5, 13, 5);
@@ -565,7 +632,7 @@ internal sealed partial class Dashboard : W.Window
         playGlyph = (W.FrameworkElement)toggle.Content;
         playGlyph.RenderTransformOrigin = new W.Point(.5, .5);
         next = IconButton(UiText.Text("Следующий трек"), Next, 34, 34, false, () => Command("next"));
-        var expand = IconButton(UiText.Text("Развернуть окно"), "ic_right", 32, 32, false, () => ToggleMiniMode(false));
+        var expand = IconButton(UiText.Text("Развернуть окно"), "ic_right", 32, 32, false, () => SetMiniMode(false));
         expand.Margin = new W.Thickness(6, 0, 0, 0);
         right.Children.Add(previous);
         right.Children.Add(toggle);
@@ -580,24 +647,18 @@ internal sealed partial class Dashboard : W.Window
         info.Children.Add(song);
         details = Text("", 12, palette.Muted);
         details.TextTrimming = W.TextTrimming.CharacterEllipsis;
-        detailsButton = new C.Button { Content = details, Visibility = W.Visibility.Visible };
+        // NOTE: Do NOT attach details to detailsButton here; details belongs solely to info.Children!
         info.Children.Add(details);
-        timelinePanel = new C.StackPanel { Visibility = W.Visibility.Collapsed };
-        seek = new C.Slider { Minimum = 0, Maximum = 1 };
-        elapsed = Text("", 10, palette.Muted);
-        duration = Text("", 10, palette.Muted);
-        like = new C.Button();
-        dislike = new C.Button();
         row.Children.Add(info);
 
         card.Child = row;
         root.Children.Add(card);
     }
 
-    private void ToggleMiniMode(bool enable)
+    private void SetMiniMode(bool enable)
     {
         if (miniMode == enable) return;
-        ClosePanel(animate: false);
+        CloseModal(animate: false);
         CloseVolume();
         if (enable)
         {
@@ -708,29 +769,29 @@ internal sealed partial class Dashboard : W.Window
         var colors = ResolvePalette();
         if (colors != palette)
         {
-            var open = panel;
+            var openModal = modal;
             var origin = appearanceOrigin;
             appearanceOrigin = null;
             var old = origin is not null && Motion ? Capture() : null;
             palette = colors;
             overlay = null;
-            drawer = null;
+            modalCard = null;
             Build();
-            if (open != Panel.None) OpenPanel(open, animate: false);
+            if (openModal != Modal.None) OpenModal(openModal, animate: false);
             if (old is not null && origin is W.Point hit) Reveal(old, hit);
         }
         var phoneStatus = phoneTarget.ReadState().Status;
         if (!miniMode && (paired != identity.Paired || (paired && phoneStatus != lastPhoneStatus)))
             ReadDevice();
-        if (panel == Panel.Pairing && payload is not null && !identity.Pairing)
+        if (modal == Modal.Pairing && payload is not null && !identity.Pairing)
         {
             payload = null;
-            if (identity.Paired) ClosePanel();
-            else OpenPanel(Panel.Pairing, animate: false);
+            if (identity.Paired) CloseModal();
+            else OpenModal(Modal.Pairing, animate: false);
         }
-        else if (panel == Panel.Pairing && displayedAttempt != identity.PendingPair)
+        else if (modal == Modal.Pairing && displayedAttempt != identity.PendingPair)
         {
-            OpenPanel(Panel.Pairing, animate: false);
+            OpenModal(Modal.Pairing, animate: false);
         }
         if (activeTarget.ExpirePendingState()) revision = -1;
         ReadMedia(animate: true);
@@ -826,13 +887,29 @@ internal sealed partial class Dashboard : W.Window
         revision = state.Revision;
         current = state.Selected;
         bool nextPlaying = activeTarget.ResolvePlayingState(current);
-        if (song is null) return;
+
+        // Update dynamic accent even when viewing Settings/Sources
+        if (current?.Art != artKey)
+        {
+            artKey = current?.Art;
+            byte[]? data = !identity.ShowArtwork || string.IsNullOrEmpty(artKey) ? null : activeTarget.ReadArtwork(artKey);
+            if (identity.DynamicAccent)
+                dynamicCoverAccent = ThemePalette.ExtractDominantHex(data);
+            if (artwork is not null && artworkPlaceholder is not null)
+            {
+                artwork.Source = data is null || artKey is null ? null : CachedBitmap(artKey, data);
+                artworkPlaceholder.Visibility = artwork.Source is null ? W.Visibility.Visible : W.Visibility.Collapsed;
+            }
+        }
+
+        if (song is null || details is null) return;
         song.Text = current is null ? UiText.Text("Сейчас ничего не играет")
             : string.IsNullOrWhiteSpace(current.Title) ? current.App : current.Title;
         details.Text = current is null ? "" :
             (string.IsNullOrWhiteSpace(current.Artist) ? current.App : $"{current.Artist}  ·  {current.App}") + (miniMode ? "" : "  ›");
-        detailsButton.Visibility = details.Text.Length == 0 ? W.Visibility.Collapsed : W.Visibility.Visible;
-        if (!miniMode)
+        if (detailsButton is not null)
+            detailsButton.Visibility = details.Text.Length == 0 ? W.Visibility.Collapsed : W.Visibility.Visible;
+        if (!miniMode && like is not null && dislike is not null)
         {
             bool canLike = ((current?.Rating ?? 0) & 1) != 0;
             bool canDislike = ((current?.Rating ?? 0) & 2) != 0;
@@ -842,18 +919,9 @@ internal sealed partial class Dashboard : W.Window
             PaintRating(like, "ic_like", (selectedRating & 1) != 0);
             PaintRating(dislike, "ic_dislike", (selectedRating & 2) != 0);
         }
-        previous.IsEnabled = current?.Previous == true;
-        next.IsEnabled = current?.Next == true;
-        toggle.IsEnabled = current?.Toggle == true;
-        if (current?.Art != artKey)
-        {
-            artKey = current?.Art;
-            byte[]? data = !identity.ShowArtwork || string.IsNullOrEmpty(artKey) ? null : activeTarget.ReadArtwork(artKey);
-            artwork.Source = data is null || artKey is null ? null : CachedBitmap(artKey, data);
-            artworkPlaceholder.Visibility = artwork.Source is null ? W.Visibility.Visible : W.Visibility.Collapsed;
-            if (identity.DynamicAccent)
-                dynamicCoverAccent = ThemePalette.ExtractDominantHex(data);
-        }
+        if (previous is not null) previous.IsEnabled = current?.Previous == true;
+        if (next is not null) next.IsEnabled = current?.Next == true;
+        if (toggle is not null) toggle.IsEnabled = current?.Toggle == true;
         SetPlayIcon(nextPlaying, animate);
         RefreshTimeline();
     }
@@ -876,22 +944,38 @@ internal sealed partial class Dashboard : W.Window
         }
     }
 
-    private void CycleSleepTimer()
+    private void SetSleepTimerMinutes(int minutes)
     {
-        long now = Environment.TickCount64;
-        if (sleepUntilMs <= now) sleepUntilMs = now + 15 * 60_000L;
-        else
-        {
-            long remMin = (sleepUntilMs - now) / 60_000L;
-            if (remMin < 20) sleepUntilMs = now + 30 * 60_000L;
-            else if (remMin < 45) sleepUntilMs = now + 60 * 60_000L;
-            else sleepUntilMs = 0;
-        }
+        sleepAtTrackEnd = false;
+        sleepTrackSignature = null;
+        sleepUntilMs = minutes > 0 ? Environment.TickCount64 + minutes * 60_000L : 0;
+        CloseModal();
+        UpdateQuickChips();
+    }
+
+    private void SetSleepAtTrackEnd()
+    {
+        sleepUntilMs = 0;
+        sleepAtTrackEnd = true;
+        sleepTrackSignature = current is null ? null : $"{current.Id}|{current.Title}";
+        CloseModal();
         UpdateQuickChips();
     }
 
     private void CheckSleepTimer()
     {
+        if (sleepAtTrackEnd)
+        {
+            string? sig = current is null ? null : $"{current.Id}|{current.Title}";
+            if (sleepTrackSignature is not null && sig != sleepTrackSignature)
+            {
+                sleepAtTrackEnd = false;
+                sleepTrackSignature = null;
+                if (current is { Playing: true }) Command("pause");
+                UpdateQuickChips();
+            }
+            return;
+        }
         if (sleepUntilMs <= 0 || Environment.TickCount64 < sleepUntilMs) return;
         sleepUntilMs = 0;
         if (current is { Playing: true }) Command("pause");
@@ -900,6 +984,7 @@ internal sealed partial class Dashboard : W.Window
 
     private string SleepTimerLabel()
     {
+        if (sleepAtTrackEnd) return UiText.Text("Сон · конец трека");
         long rem = sleepUntilMs - Environment.TickCount64;
         if (rem <= 0) return UiText.Text("Таймер сна");
         var ts = TimeSpan.FromMilliseconds(rem);
@@ -917,7 +1002,7 @@ internal sealed partial class Dashboard : W.Window
     {
         if (sleepChip is not null)
         {
-            bool active = sleepUntilMs > Environment.TickCount64;
+            bool active = sleepAtTrackEnd || sleepUntilMs > Environment.TickCount64;
             sleepChip.Content = SleepTimerLabel();
             sleepChip.Background = active ? palette.Accent : palette.Raised;
             sleepChip.Foreground = active ? palette.OnAccent : palette.Text;
@@ -962,7 +1047,7 @@ internal sealed partial class Dashboard : W.Window
                 {
                     int nextLevel = Math.Clamp(level + (args.Key == I.Key.Up ? 5 : -5), 0, 100);
                     volumeQuietUntil = Environment.TickCount64 + 600;
-                    if (volumeSlider is not null)
+                    if (volumeSlider is not null && volumeValue is not null)
                     {
                         syncingVolume = true;
                         volumeSlider.Value = nextLevel / 100d;
@@ -989,7 +1074,7 @@ internal sealed partial class Dashboard : W.Window
 
     private void BuildVolume(C.Grid playbackRow)
     {
-        volumeButton = IconButton(UiText.Text("Громкость"), "ic_volume", 42, 42, false, () => OpenVolume(!volumeButton.IsMouseOver));
+        volumeButton = IconButton(UiText.Text("Громкость"), "ic_volume", 42, 42, false, () => OpenVolume(!(volumeButton?.IsMouseOver ?? false)));
         volumeButton.Tag = new W.CornerRadius(15);
         volumeButton.ToolTip = null;
         volumeButton.HorizontalAlignment = W.HorizontalAlignment.Right;
@@ -1013,7 +1098,7 @@ internal sealed partial class Dashboard : W.Window
         AutomationProperties.SetName(volumeSlider, UiText.Text("Громкость"));
         volumeSlider.ValueChanged += (_, _) =>
         {
-            volumeValue.Text = $"{Math.Round(volumeSlider.Value * 100)}%";
+            if (volumeValue is not null) volumeValue.Text = $"{Math.Round(volumeSlider.Value * 100)}%";
             if (syncingVolume) return;
             volumeQuietUntil = Environment.TickCount64 + 900;
             volumeCommit.Stop();
@@ -1060,11 +1145,11 @@ internal sealed partial class Dashboard : W.Window
 
     private void OpenVolume(bool keyboard)
     {
-        if (volumeButton is null || volumeButton.Visibility != W.Visibility.Visible || panel != Panel.None) return;
+        if (volumeButton is null || volumePopup is null || volumeButton.Visibility != W.Visibility.Visible || modal != Modal.None) return;
         volumeDismiss.Stop();
         keyboardVolume |= keyboard;
         volumePopup.IsOpen = true;
-        if (keyboard) volumeSlider.Focus();
+        if (keyboard) volumeSlider?.Focus();
     }
 
     private void CloseVolume()
@@ -1076,12 +1161,12 @@ internal sealed partial class Dashboard : W.Window
 
     private void RefreshVolume()
     {
-        if (volumeButton is null || volumeSlider is null) return;
+        if (volumeButton is null || volumeSlider is null || volumeValue is null) return;
         int? level = activeTarget.ReadState().Volume;
         volumeButton.Visibility = level.HasValue ? W.Visibility.Visible : W.Visibility.Collapsed;
         if (!level.HasValue)
         {
-            if (volumePopup.IsOpen) CloseVolume();
+            if (volumePopup is { IsOpen: true }) CloseVolume();
             volumeCommit.Stop();
             return;
         }
@@ -1153,7 +1238,8 @@ internal sealed partial class Dashboard : W.Window
         };
         seek.ValueChanged += (_, _) =>
         {
-            if (seeking?.Timeline is TrackTimeline track) elapsed.Text = UiTemplates.TimeLabel((long)(seek.Value * track.DurationMs));
+            if (seeking?.Timeline is TrackTimeline track && elapsed is not null)
+                elapsed.Text = UiTemplates.TimeLabel((long)(seek.Value * track.DurationMs));
         };
         wrap.Children.Add(seek);
         var ends = new C.DockPanel { Margin = new W.Thickness(7, -1, 7, 0) };
@@ -1168,7 +1254,7 @@ internal sealed partial class Dashboard : W.Window
 
     private void RefreshTimeline()
     {
-        if (timelinePanel is null || miniMode) return;
+        if (timelinePanel is null || seek is null || elapsed is null || duration is null || miniMode) return;
         var track = current?.Timeline;
         timelinePanel.Visibility = track is null ? W.Visibility.Collapsed : W.Visibility.Visible;
         if (track is null || seeking is not null || current is null) return;
@@ -1181,151 +1267,161 @@ internal sealed partial class Dashboard : W.Window
 
     private async void SeekFrom(Source start)
     {
-        if (current?.Id != start.Id || current.Title != start.Title || current.Timeline is not { CanSeek: true } track) return;
+        if (seek is null || current?.Id != start.Id || current.Title != start.Title || current.Timeline is not { CanSeek: true } track) return;
         long position = Math.Clamp((long)Math.Round(seek.Value * track.DurationMs), track.MinSeekMs, track.MaxSeekMs);
         await activeTarget.SeekAsync(current, position);
     }
 
-    private void OpenPanel(Panel value, bool animate = true)
+    /// <summary>
+    /// Centered modal dialog (only for Pairing, Unpair Confirmation, and Sleep Timer Picker — never cuts across the dock).
+    /// </summary>
+    private void OpenModal(Modal value, bool animate = true)
     {
         CloseVolume();
-        bool returnFromConfirmation = panel == Panel.Unpair && value == Panel.Device;
-        if (panel is Panel.Appearance && drawerScroll is not null)
-            settingsOffsets[panel] = drawerScroll.VerticalOffset;
-        if (panel == Panel.Pairing && value != Panel.Pairing) ClearInvitation();
-        if (value != Panel.Unpair) unpairTarget = null;
-        displayedAttempt = value == Panel.Pairing ? identity.PendingPair : null;
-        bool pairingConfirmation = displayedAttempt is not null;
+        if (modal == Modal.Pairing && value != Modal.Pairing) ClearInvitation();
+        if (value != Modal.Unpair) unpairTarget = null;
+        displayedAttempt = value == Modal.Pairing ? identity.PendingPair : null;
         if (overlay is not null) root.Children.Remove(overlay);
-        panel = value;
-        overlay = new C.Grid { Background = new M.SolidColorBrush(M.Color.FromArgb(86, 8, 9, 25)) };
+        modal = value;
+
+        overlay = new C.Grid { Background = new M.SolidColorBrush(M.Color.FromArgb(110, 8, 9, 25)) };
         overlay.MouseLeftButtonDown += (_, args) =>
         {
-            if (ReferenceEquals(args.OriginalSource, overlay)) DismissPanel();
+            if (ReferenceEquals(args.OriginalSource, overlay)) DismissModal();
         };
-        if (value == Panel.Unpair && unpairTarget is { } target)
+
+        if (value == Modal.Unpair && unpairTarget is { } target)
         {
-            drawerScroll = null;
-            drawer = UnpairConfirmation(target.PairKey, target.DeviceName, animate);
-            overlay.Children.Add(drawer);
+            modalCard = UnpairConfirmation(target.PairKey, target.DeviceName, animate);
+            overlay.Children.Add(modalCard);
             root.Children.Add(overlay);
             return;
         }
-        drawer = new C.Border
+
+        modalCard = Card(20);
+        modalCard.Width = 400;
+        modalCard.MaxHeight = 490;
+        modalCard.HorizontalAlignment = W.HorizontalAlignment.Center;
+        modalCard.VerticalAlignment = W.VerticalAlignment.Center;
+
+        var layout = new C.DockPanel();
+        var title = value switch
         {
-            Width = pairingConfirmation ? 407 : 372, Background = palette.Card, CornerRadius = new W.CornerRadius(25),
-            Padding = new W.Thickness(pairingConfirmation ? 18 : 17),
-            HorizontalAlignment = pairingConfirmation ? W.HorizontalAlignment.Center : W.HorizontalAlignment.Right,
-            VerticalAlignment = pairingConfirmation ? W.VerticalAlignment.Bottom : W.VerticalAlignment.Stretch,
-            Margin = pairingConfirmation ? new W.Thickness(16) : new W.Thickness(0, 12, 12, 12)
+            Modal.SleepTimer => UiText.Text("Таймер сна"),
+            Modal.Pairing when displayedAttempt?.Status == "pending" => UiText.Text("Это твой телефон?"),
+            Modal.Pairing when displayedAttempt?.Status == "approved" => UiText.Text("Подтверждено"),
+            Modal.Pairing when displayedAttempt?.Status == "denied" => UiText.Text("Запрос отклонён"),
+            _ => UiText.Text("Привязка телефона")
         };
+        var titleRow = new C.DockPanel { Margin = new W.Thickness(0, 0, 0, 14) };
+        var close = IconButton(UiText.Text("Закрыть"), CloseGlyph, 36, 36, false, DismissModal);
+        C.DockPanel.SetDock(close, C.Dock.Right);
+        titleRow.Children.Add(close);
+        titleRow.Children.Add(Text(title, 21, palette.Text, true));
+        C.DockPanel.SetDock(titleRow, C.Dock.Top);
+        layout.Children.Add(titleRow);
+
         var scroll = new C.ScrollViewer
         {
             VerticalScrollBarVisibility = C.ScrollBarVisibility.Auto,
             Template = drawerScrollTemplate, Foreground = palette.Accent, Background = palette.Raised
         };
-        drawerScroll = scroll;
         var content = new C.StackPanel();
         scroll.Content = content;
-        var layout = new C.DockPanel();
-        drawer.Child = layout;
-        overlay.Children.Add(drawer);
-        root.Children.Add(overlay);
-        var title = value switch
-        {
-            Panel.Appearance => UiText.Text("Оформление"),
-            Panel.Language => UiText.Text("Язык"),
-            Panel.Color => UiText.Text("Свой цвет"),
-            Panel.Update => UiText.Text("Обновления"),
-            Panel.Diagnostics => UiText.Text("Диагностика"),
-            Panel.AudioOutputs => UiText.Text("Аудиовыход"),
-            Panel.Pairing when displayedAttempt?.Status == "pending" => UiText.Text("Это твой телефон?"),
-            Panel.Pairing when displayedAttempt?.Status == "approved" => UiText.Text("Подтверждено"),
-            Panel.Pairing when displayedAttempt?.Status == "denied" => UiText.Text("Запрос отклонён"),
-            Panel.Device => UiText.Text("Телефон"),
-            _ => UiText.Text("Привязка телефона")
-        };
-        var titleRow = new C.DockPanel();
-        bool hasParent = value == Panel.Color;
-        var close = IconButton(hasParent ? UiText.Text("Назад") : UiText.Text("Закрыть"),
-            hasParent ? "ic_left" : CloseGlyph, 39, 39, false, DismissPanel);
-        if (hasParent) close.Margin = new W.Thickness(0, 0, 11, 0);
-        C.DockPanel.SetDock(close, hasParent ? C.Dock.Left : C.Dock.Right);
-        titleRow.Children.Add(close);
-        titleRow.Children.Add(Text(title, 22, palette.Text, true));
-        titleRow.Margin = new W.Thickness(0, 0, 0, 14);
-        C.DockPanel.SetDock(titleRow, C.Dock.Top);
-        layout.Children.Add(titleRow);
         layout.Children.Add(scroll);
+        modalCard.Child = layout;
+        overlay.Children.Add(modalCard);
+        root.Children.Add(overlay);
+
         switch (value)
         {
-            case Panel.Update: ShowUpdates(content); break;
-            case Panel.Diagnostics: ShowDiagnostics(content); break;
-            case Panel.Appearance: AppearanceSettings(content); break;
-            case Panel.Language: LanguageSettings(content); break;
-            case Panel.Color: CustomColor(content); break;
-            case Panel.Device: ManageDevice(content, returnFromConfirmation); break;
-            case Panel.Pairing: Pairing(content); break;
-            case Panel.AudioOutputs: ShowAudioOutputs(content); break;
+            case Modal.Pairing: Pairing(content); break;
+            case Modal.SleepTimer: BuildSleepTimerModal(content); break;
         }
-        if (settingsOffsets.TryGetValue(value, out double offset) && offset > 0)
+
+        if (animate && Motion)
         {
-            scroll.UpdateLayout();
-            scroll.ScrollToVerticalOffset(offset);
-            scroll.UpdateLayout();
+            modalCard.RenderTransformOrigin = new W.Point(.5, .5);
+            var scale = new M.ScaleTransform();
+            modalCard.RenderTransform = scale;
+            scale.BeginAnimation(M.ScaleTransform.ScaleXProperty, UiTemplates.Bounce(.95, 1, 240));
+            scale.BeginAnimation(M.ScaleTransform.ScaleYProperty, UiTemplates.Bounce(.95, 1, 240));
+            overlay.BeginAnimation(OpacityProperty, UiTemplates.Ease(.35, 1, 160));
         }
-        if (!animate || !Motion) return;
-        var motion = new M.TranslateTransform();
-        var zoom = new M.ScaleTransform();
-        var transforms = new M.TransformGroup();
-        transforms.Children.Add(zoom);
-        transforms.Children.Add(motion);
-        drawer.RenderTransformOrigin = new W.Point(.75, .5);
-        drawer.RenderTransform = transforms;
-        motion.BeginAnimation(pairingConfirmation ? M.TranslateTransform.YProperty : M.TranslateTransform.XProperty,
-            UiTemplates.Bounce(32, 0, 390));
-        zoom.BeginAnimation(M.ScaleTransform.ScaleXProperty, UiTemplates.Bounce(.97, 1, 390));
-        zoom.BeginAnimation(M.ScaleTransform.ScaleYProperty, UiTemplates.Bounce(.97, 1, 390));
-        overlay.BeginAnimation(OpacityProperty, UiTemplates.Ease(.42, 1, 230));
     }
 
-    private void DismissPanel()
+    private void BuildSleepTimerModal(C.StackPanel content)
     {
-        if (panel == Panel.Unpair && identity.Paired) OpenPanel(Panel.Device, animate: false);
-        else if (panel == Panel.Color) OpenPanel(Panel.Appearance, animate: false);
-        else ClosePanel();
+        var presets = new C.Primitives.UniformGrid { Columns = 3, Margin = new W.Thickness(-3, 0, -3, 10) };
+        foreach (int min in new[] { 5, 10, 15, 30, 45, 60 })
+        {
+            var btn = Button($"{min} {UiText.Text("мин")}", () => SetSleepTimerMinutes(min));
+            btn.Margin = new W.Thickness(3);
+            btn.MinHeight = 42;
+            SpringPress(btn);
+            presets.Children.Add(btn);
+        }
+        content.Children.Add(presets);
+
+        var endOfTrack = Button(UiText.Text("В конце текущего трека"), SetSleepAtTrackEnd, primary: sleepAtTrackEnd);
+        endOfTrack.MinHeight = 44;
+        endOfTrack.Margin = new W.Thickness(0, 0, 0, 10);
+        SpringPress(endOfTrack);
+        content.Children.Add(endOfTrack);
+
+        var customRow = new C.DockPanel { Margin = new W.Thickness(0, 0, 0, 10) };
+        var customInput = new C.TextBox
+        {
+            Text = "20", MaxLength = 3, FontSize = 15, Width = 72,
+            Foreground = palette.Text, Background = palette.Raised, BorderThickness = new W.Thickness(0),
+            VerticalContentAlignment = W.VerticalAlignment.Center, HorizontalContentAlignment = W.HorizontalAlignment.Center,
+            CaretBrush = palette.Text, Padding = new W.Thickness(6)
+        };
+        var inputWrap = new C.Border
+        {
+            Child = customInput, Background = palette.Raised, CornerRadius = new W.CornerRadius(14),
+            Margin = new W.Thickness(0, 0, 8, 0), Padding = new W.Thickness(4)
+        };
+        C.DockPanel.SetDock(inputWrap, C.Dock.Left);
+        customRow.Children.Add(inputWrap);
+        var applyCustom = Button(UiText.Text("Задать минуты"), () =>
+        {
+            if (int.TryParse(customInput.Text.Trim(), out int m) && m is >= 1 and <= 360)
+                SetSleepTimerMinutes(m);
+        });
+        applyCustom.MinHeight = 42;
+        SpringPress(applyCustom);
+        customRow.Children.Add(applyCustom);
+        content.Children.Add(customRow);
+
+        if (sleepAtTrackEnd || sleepUntilMs > Environment.TickCount64)
+        {
+            var cancel = Button(UiText.Text("Отключить таймер"), () => SetSleepTimerMinutes(0), primary: true);
+            cancel.MinHeight = 44;
+            SpringPress(cancel);
+            content.Children.Add(cancel);
+        }
     }
 
-    private void ClosePanel(bool animate = true)
+    private void DismissModal() => CloseModal();
+
+    private void CloseModal(bool animate = true)
     {
-        bool centered = panel == Panel.Unpair;
-        bool pairingConfirmation = panel == Panel.Pairing && displayedAttempt is not null;
-        if (panel == Panel.Pairing) ClearInvitation();
-        panel = Panel.None;
+        if (modal == Modal.Pairing) ClearInvitation();
+        modal = Modal.None;
         unpairTarget = null;
-        drawerScroll = null;
-        settingsOffsets.Clear();
         var closing = overlay;
-        var surface = drawer;
         overlay = null;
-        drawer = null;
+        modalCard = null;
         if (closing is null) return;
-        if (!animate || !Motion || surface is null) { root.Children.Remove(closing); return; }
+        if (!animate || !Motion) { root.Children.Remove(closing); return; }
         var owner = root;
         closing.IsHitTestVisible = false;
-        if (!centered)
-        {
-            var motion = new M.TranslateTransform();
-            surface.RenderTransform = motion;
-            motion.BeginAnimation(pairingConfirmation ? M.TranslateTransform.YProperty : M.TranslateTransform.XProperty,
-                UiTemplates.Ease(0, 30, 145));
-        }
-        var fade = UiTemplates.Ease(1, 0, 145);
+        var fade = UiTemplates.Ease(1, 0, 130);
         fade.Completed += (_, _) => owner.Children.Remove(closing);
         closing.BeginAnimation(OpacityProperty, fade);
     }
 
-    // Controlled solely by CueRelay's own ReduceMotion setting so animations always work when desired
     private bool Motion => !identity.ReduceMotion;
 
     private B.BitmapSource? Capture()
@@ -1426,5 +1522,6 @@ internal sealed partial class Dashboard : W.Window
     };
 
     private enum Page { Player, Sources, Settings }
-    private enum Panel { None, Appearance, Pairing, Device, Unpair, Color, Update, Diagnostics, Language, AudioOutputs }
+    private enum SettingsSubPage { Root, Appearance, Color, Language, Update, Diagnostics, AudioOutputs, Device }
+    private enum Modal { None, Pairing, Unpair, SleepTimer }
 }

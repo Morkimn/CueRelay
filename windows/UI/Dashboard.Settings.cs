@@ -14,14 +14,14 @@ internal sealed partial class Dashboard
     {
         Section(content, UiText.Text("Подключение"));
         var phoneItem = identity.Paired
-            ? SettingsRow(DeviceTitle(), PhoneStatusLabel(lastPhoneStatus), Phone, "ic_right", () => OpenPanel(Panel.Device))
+            ? SettingsRow(DeviceTitle(), PhoneStatusLabel(lastPhoneStatus), Phone, "ic_right", () => OpenSettingsSub(SettingsSubPage.Device))
             : SettingsRow(UiText.Text("Подключить телефон"), UiText.Text("Привязка по QR"), "ic_qr", "ic_right", StartPairing);
         content.Children.Add(SettingsGroup(phoneItem));
 
         Section(content, UiText.Text("Интерфейс"));
         content.Children.Add(SettingsGroup(
             SettingsRow(UiText.Text("Оформление"), UiText.Text("Тема, цвет и обложки"), "ic_appearance", "ic_right",
-                () => OpenPanel(Panel.Appearance)),
+                () => OpenSettingsSub(SettingsSubPage.Appearance)),
             SettingsSwitch("Упростить анимации", "ic_appearance", identity.ReduceMotion, identity.SetReduceMotion,
                 UiText.Text("Убирает переходы и эффекты движения."))
         ));
@@ -35,7 +35,9 @@ internal sealed partial class Dashboard
                     RenderCurrentPage(animate: false);
                 }),
             SettingsRow(UiText.Text("Аудиовыход"), AudioChipLabel(), "ic_volume", "ic_right",
-                () => OpenPanel(Panel.AudioOutputs))
+                () => OpenSettingsSub(SettingsSubPage.AudioOutputs)),
+            SettingsRow(UiText.Text("Мини-плеер поверх окон"), UiText.Text("Компактное плавающее окно"), "ic_note", "ic_right",
+                () => SetMiniMode(true))
         ));
 
         Section(content, "Windows");
@@ -69,11 +71,11 @@ internal sealed partial class Dashboard
         Section(content, UiText.Text("Приложение"));
         content.Children.Add(SettingsGroup(
             SettingsRow(UiText.Text("Язык"), identity.Language == "en" ? "English" : "Русский",
-                "ic_language", "ic_right", () => OpenPanel(Panel.Language)),
+                "ic_language", "ic_right", () => OpenSettingsSub(SettingsSubPage.Language)),
             SettingsRow(UiText.Text("Обновления"), UiText.Text("Версия ") + ReleaseUpdates.CurrentVersion.ToString(3),
-                "ic_retry", "ic_right", () => OpenPanel(Panel.Update)),
+                "ic_retry", "ic_right", () => OpenSettingsSub(SettingsSubPage.Update)),
             SettingsRow(UiText.Text("Диагностика"), UiText.Text("Просмотреть или сохранить журнал"),
-                "ic_source", "ic_right", () => OpenPanel(Panel.Diagnostics))
+                "ic_source", "ic_right", () => OpenSettingsSub(SettingsSubPage.Diagnostics))
         ));
     }
 
@@ -97,8 +99,7 @@ internal sealed partial class Dashboard
                     if (AudioOutputs.SetDefault(dev.Id))
                     {
                         activeAudioName = dev.Name;
-                        UpdateQuickChips();
-                        OpenPanel(Panel.AudioOutputs, animate: false);
+                        OpenSettingsSub(SettingsSubPage.AudioOutputs, animate: false);
                     }
                 }, dev.IsDefault);
         }
@@ -126,9 +127,8 @@ internal sealed partial class Dashboard
         if (identity.Language == language) return;
         identity.SetLanguage(language);
         UiText.Language = identity.Language;
-        ClosePanel(animate: false);
         Build();
-        OpenPanel(Panel.Language, animate: false);
+        OpenSettingsSub(SettingsSubPage.Language, animate: false);
     }
 
     private C.CheckBox SettingsSwitch(string title, string icon, bool value, Action<bool>? change, string detail = "")
@@ -254,7 +254,8 @@ internal sealed partial class Dashboard
 
     private void PaintUpdatePanel()
     {
-        if (panel != Panel.Update || updateDetails is null) return;
+        if (currentPage != Page.Settings || settingsSub != SettingsSubPage.Update ||
+            updateDetails is null || checkUpdateButton is null || installUpdateButton is null) return;
         updateDetails.Text = updateStatus.Length > 0 ? updateStatus : availableUpdate is { } update
             ? UiText.Text("Доступна версия ") + update.Version : UiText.Text("Проверка через GitHub Releases");
         updateDetails.Foreground = availableUpdate is not null && updateStatus.Length == 0 ? palette.Accent : palette.Muted;
@@ -318,7 +319,7 @@ internal sealed partial class Dashboard
     }
 
     /// <summary>
-    /// Automatically stitches group item CornerRadius and 2px gaps so adjacent rows never collide (matches Android design code).
+    /// Automatically stitches CornerRadius and 2px gaps for BOTH Button rows and CheckBox switches.
     /// </summary>
     private C.Border SettingsGroup(params W.FrameworkElement[] items)
     {
@@ -327,13 +328,13 @@ internal sealed partial class Dashboard
         {
             var item = items[i];
             if (i > 0) item.Margin = new W.Thickness(0, 2, 0, 0);
-            if (item is C.Button btn)
-            {
-                if (items.Length == 1) btn.Tag = new W.CornerRadius(21);
-                else if (i == 0) btn.Tag = new W.CornerRadius(21, 21, 8, 8);
-                else if (i == items.Length - 1) btn.Tag = new W.CornerRadius(8, 8, 21, 21);
-                else btn.Tag = new W.CornerRadius(8);
-            }
+            W.CornerRadius radius = items.Length == 1
+                ? new W.CornerRadius(21)
+                : i == 0 ? new W.CornerRadius(21, 21, 8, 8)
+                : i == items.Length - 1 ? new W.CornerRadius(8, 8, 21, 21)
+                : new W.CornerRadius(8);
+            if (item is C.Button btn) btn.Tag = radius;
+            else if (item is C.CheckBox chk) UiTemplates.SetRowRadius(chk, radius);
             stack.Children.Add(item);
         }
         return new C.Border

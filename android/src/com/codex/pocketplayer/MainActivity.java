@@ -72,6 +72,10 @@ public final class MainActivity extends Activity {
     private UpdateController updates;
     private PcHubClient pcHub;
     private UiKit kit;
+    private Button sleepTimerBtn;
+    private long sleepUntilMs;
+    private boolean sleepAtTrackEnd;
+    private String sleepTrackSignature, renderedCoverKey = "";
     private Button updateNotice, checkUpdateButton, installUpdateButton;
     private TextView updateDetails;
     private Dialog updateSheet;
@@ -198,8 +202,12 @@ public final class MainActivity extends Activity {
 
     private void refresh() {
         if (pageDrag != null) return;
+        checkSleepTimer();
+        Playback live = targetPlayback();
+        String liveCover = Appearance.dynamicAccent(this) && live != null && live.art != null ? live.artworkKey() : "";
         if ((PhoneLink.connection(this) != null) != paired || Appearance.dark(this) != dark ||
-            !Appearance.theme(this).equals(renderedTheme) || !Appearance.accentKey(this).equals(renderedAccent)) {
+            !Appearance.theme(this).equals(renderedTheme) || !Appearance.accentKey(this).equals(renderedAccent) ||
+            !liveCover.equals(renderedCoverKey)) {
             Point origin = appearanceOrigin;
             appearanceOrigin = null;
             render(origin);
@@ -430,7 +438,9 @@ public final class MainActivity extends Activity {
         Page from = previousPage;
         previousPage = null;
         int scrollY = from == null && pageScroll != null ? pageScroll.getScrollY() : 0;
-        Appearance.Palette colors = Appearance.palette(this);
+        Playback currentPlay = targetPlayback();
+        renderedCoverKey = Appearance.dynamicAccent(this) && currentPlay != null && currentPlay.art != null ? currentPlay.artworkKey() : "";
+        Appearance.Palette colors = Appearance.palette(this, currentPlay == null ? null : currentPlay.art);
         background = colors.background;
         panel = colors.panel;
         raised = colors.raised;
@@ -812,6 +822,19 @@ public final class MainActivity extends Activity {
         playbackRow.addView(controls, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
         addVolume(playbackRow);
         card.addView(playbackRow, new LinearLayout.LayoutParams(-1, -2));
+        gap(content, 12);
+        LinearLayout quickRow = row();
+        sleepTimerBtn = button(sleepTimerLabel(), isSleepActive(), this::sleepTimerPanel);
+        sleepTimerBtn.setTextSize(13);
+        springPress(sleepTimerBtn);
+        LinearLayout.LayoutParams sleepLp = new LinearLayout.LayoutParams(0, dp(42), 1);
+        sleepLp.setMarginEnd(dp(6));
+        quickRow.addView(sleepTimerBtn, sleepLp);
+        Button hubBtn = button(tr("Управление ПК"), false, this::pcHubPanel);
+        hubBtn.setTextSize(13);
+        springPress(hubBtn);
+        quickRow.addView(hubBtn, new LinearLayout.LayoutParams(0, dp(42), 1));
+        content.addView(quickRow, new LinearLayout.LayoutParams(-1, -2));
     }
 
     private void addPlayToggle(LinearLayout controls, int width, int height, int margin, boolean compact) {
@@ -1458,7 +1481,9 @@ public final class MainActivity extends Activity {
         appearanceRow(theme, "dark", tr("Тёмная"), mode, R.drawable.ic_moon);
         section(list, tr("Акцентный цвет"));
         accentChoices(list);
-        settingSwitch(settingsGroup(list), R.drawable.ic_auto, tr("Синхронизация темы"), Appearance.SYNC, Appearance.sync(this));
+        LinearLayout accentOptions = settingsGroup(list);
+        settingSwitch(accentOptions, R.drawable.ic_image, tr("Цвет из обложки"), Appearance.DYNAMIC_ACCENT, Appearance.dynamicAccent(this));
+        settingSwitch(accentOptions, R.drawable.ic_auto, tr("Синхронизация темы"), Appearance.SYNC, Appearance.sync(this));
         section(list, tr("Плеер и виджеты"));
         LinearLayout playback = settingsGroup(list);
         settingSwitch(playback, R.drawable.ic_image, tr("Показывать обложки"), "show-art", Appearance.showArtwork(this));
@@ -1531,6 +1556,89 @@ public final class MainActivity extends Activity {
         cell.addView(button, new FrameLayout.LayoutParams(dp(47), dp(47), Gravity.CENTER));
         colors.addView(cell, new LinearLayout.LayoutParams(0, dp(48), 1));
         return button;
+    }
+
+    private boolean isSleepActive() {
+        return sleepAtTrackEnd || sleepUntilMs > android.os.SystemClock.elapsedRealtime();
+    }
+
+    private String sleepTimerLabel() {
+        if (sleepAtTrackEnd) return tr("Сон · конец трека");
+        long rem = sleepUntilMs - android.os.SystemClock.elapsedRealtime();
+        if (rem <= 0) return tr("Таймер сна");
+        long sec = rem / 1000;
+        return tr("Сон") + " · " + String.format(java.util.Locale.ROOT, "%02d:%02d", sec / 60, sec % 60);
+    }
+
+    private void updateSleepButton() {
+        if (sleepTimerBtn == null) return;
+        sleepTimerBtn.setText(sleepTimerLabel());
+        boolean active = isSleepActive();
+        sleepTimerBtn.setTextColor(active ? onAccent : text);
+        sleepTimerBtn.setBackground(ripple(active ? accent : raised, 15));
+    }
+
+    private void setSleepMinutes(int minutes) {
+        sleepAtTrackEnd = false;
+        sleepTrackSignature = null;
+        sleepUntilMs = minutes > 0 ? android.os.SystemClock.elapsedRealtime() + minutes * 60_000L : 0;
+        closePanel();
+        updateSleepButton();
+    }
+
+    private void setSleepTrackEnd() {
+        sleepUntilMs = 0;
+        sleepAtTrackEnd = true;
+        Playback.Source src = selectedSource();
+        sleepTrackSignature = src == null ? null : src.id + "|" + src.title;
+        closePanel();
+        updateSleepButton();
+    }
+
+    private void checkSleepTimer() {
+        if (sleepAtTrackEnd) {
+            Playback.Source src = selectedSource();
+            String sig = src == null ? null : src.id + "|" + src.title;
+            if (sleepTrackSignature != null && !sleepTrackSignature.equals(sig)) {
+                sleepAtTrackEnd = false;
+                sleepTrackSignature = null;
+                if (src != null && src.playing) activeTarget().sendCommand("pause", src);
+            }
+            updateSleepButton();
+            return;
+        }
+        if (sleepUntilMs > 0) {
+            if (android.os.SystemClock.elapsedRealtime() >= sleepUntilMs) {
+                sleepUntilMs = 0;
+                Playback.Source src = selectedSource();
+                if (src != null && src.playing) activeTarget().sendCommand("pause", src);
+            }
+            updateSleepButton();
+        }
+    }
+
+    private void sleepTimerPanel() {
+        panel(tr("Таймер сна"), list -> {
+            int[] presets = { 5, 10, 15, 30, 45, 60 };
+            for (int i = 0; i < presets.length; i += 3) {
+                LinearLayout r = row();
+                for (int j = 0; j < 3; j++) {
+                    int min = presets[i + j];
+                    Button b = button(min + " " + tr("мин"), false, () -> setSleepMinutes(min));
+                    springPress(b);
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(44), 1);
+                    if (j < 2) lp.setMarginEnd(dp(6));
+                    r.addView(b, lp);
+                }
+                list.addView(r, new LinearLayout.LayoutParams(-1, -2));
+                gap(list, 6);
+            }
+            list.addView(button(tr("В конце текущего трека"), sleepAtTrackEnd, this::setSleepTrackEnd), full(46));
+            if (isSleepActive()) {
+                gap(list, 6);
+                list.addView(button(tr("Отключить таймер"), true, () -> setSleepMinutes(0)), full(46));
+            }
+        });
     }
 
     private void pcHubPanel() {

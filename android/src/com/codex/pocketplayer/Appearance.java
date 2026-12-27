@@ -2,10 +2,12 @@ package com.codex.pocketplayer;
 
 import android.content.Context;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 
 final class Appearance {
     static final String SYNC = "sync-appearance";
+    static final String DYNAMIC_ACCENT = "dynamic-accent";
     private Appearance() { }
 
     static String theme(Context context) {
@@ -22,6 +24,10 @@ final class Appearance {
 
     static boolean showArtwork(Context context) {
         return Pairing.prefs(context).getBoolean("show-art", true);
+    }
+
+    static boolean dynamicAccent(Context context) {
+        return Pairing.prefs(context).getBoolean(DYNAMIC_ACCENT, false);
     }
 
     static boolean systemMedia(Context context) {
@@ -44,6 +50,39 @@ final class Appearance {
     }
 
     static Palette palette(Context context) { return palette(accentKey(context), dark(context)); }
+
+    static Palette palette(Context context, Bitmap artwork) {
+        if (dynamicAccent(context) && artwork != null && !artwork.isRecycled()) {
+            int color = extractDominantColor(artwork);
+            if (color != 0) return new Palette(color, dark(context));
+        }
+        return palette(context);
+    }
+
+    static int extractDominantColor(Bitmap bitmap) {
+        int width = bitmap.getWidth(), height = bitmap.getHeight();
+        if (width <= 0 || height <= 0) return 0;
+        long rSum = 0, gSum = 0, bSum = 0, weightSum = 0;
+        int stepX = Math.max(1, width / 16), stepY = Math.max(1, height / 16);
+        for (int y = 0; y < height; y += stepY) {
+            for (int x = 0; x < width; x += stepX) {
+                int pixel = bitmap.getPixel(x, y);
+                int r = Color.red(pixel), g = Color.green(pixel), b = Color.blue(pixel);
+                int max = Math.max(r, Math.max(g, b)), min = Math.min(r, Math.min(g, b));
+                if (max < 35 || min > 235) continue;
+                int sat = max - min;
+                long weight = 1L + (long) sat * sat / 256L;
+                rSum += r * weight;
+                gSum += g * weight;
+                bSum += b * weight;
+                weightSum += weight;
+            }
+        }
+        if (weightSum == 0) return 0;
+        return Color.rgb((int) Math.min(255, rSum / weightSum),
+            (int) Math.min(255, gSum / weightSum),
+            (int) Math.min(255, bSum / weightSum));
+    }
 
     static int seed(String key) {
         if (key.matches("#[0-9a-fA-F]{6}")) return Color.parseColor(key);

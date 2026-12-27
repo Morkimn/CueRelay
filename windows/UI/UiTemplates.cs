@@ -37,10 +37,21 @@ internal static class UiTemplates
         </Style>
         """);
 
+    public static readonly W.DependencyProperty RowRadiusProperty = W.DependencyProperty.RegisterAttached(
+        "RowRadius", typeof(W.CornerRadius), typeof(UiTemplates),
+        new W.PropertyMetadata(new W.CornerRadius(21)));
+
+    public static void SetRowRadius(W.DependencyObject target, W.CornerRadius value) => target.SetValue(RowRadiusProperty, value);
+    public static W.CornerRadius GetRowRadius(W.DependencyObject target) => (W.CornerRadius)target.GetValue(RowRadiusProperty);
+
     public static C.ControlTemplate CreateSwitchTemplate() => (C.ControlTemplate)XamlReader.Parse("""
         <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="{x:Type CheckBox}">
-            <Border Background="{TemplateBinding Background}" CornerRadius="21" Padding="8,5,10,5">
+            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+            xmlns:p="clr-namespace:PocketPlayer;assembly=CueRelay"
+            TargetType="{x:Type CheckBox}">
+            <Border Background="{TemplateBinding Background}"
+                    CornerRadius="{Binding (p:UiTemplates.RowRadius), RelativeSource={RelativeSource TemplatedParent}}"
+                    Padding="8,5,10,5">
                 <DockPanel LastChildFill="True">
                     <Border x:Name="Track" DockPanel.Dock="Right" Width="48" Height="28" CornerRadius="14"
                             Background="{TemplateBinding BorderBrush}">

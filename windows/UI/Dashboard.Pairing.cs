@@ -16,7 +16,7 @@ internal sealed partial class Dashboard
         var addresses = Network.LocalAddresses();
         if (addresses.Count == 0)
         {
-            OpenPanel(Panel.Pairing);
+            OpenModal(Modal.Pairing);
             return;
         }
         try { payload = identity.OpenPairing(addresses, Program.Port); }
@@ -25,7 +25,7 @@ internal sealed partial class Dashboard
             payload = null;
             Diagnostics.Record("pairing", "open_failed", error);
         }
-        OpenPanel(Panel.Pairing);
+        OpenModal(Modal.Pairing);
     }
 
     private void ClearInvitation()
@@ -110,7 +110,7 @@ internal sealed partial class Dashboard
         sourcesHost.Children.Add(grid);
     }
 
-    private void ManageDevice(C.StackPanel content, bool focusUnpair)
+    private void ManageDevice(C.StackPanel content)
     {
         var header = SettingsLabel(DeviceTitle(), PhoneStatusLabel(lastPhoneStatus), Phone);
         header.Margin = new W.Thickness(9, 8, 8, 8);
@@ -123,9 +123,8 @@ internal sealed partial class Dashboard
         {
             if (identity.PairKey is not { } pairKey) return;
             unpairTarget = (pairKey, DeviceTitle());
-            OpenPanel(Panel.Unpair);
+            OpenModal(Modal.Unpair);
         });
-        if (focusUnpair) unpair.Loaded += (_, _) => { if (panel == Panel.Device) unpair.Focus(); };
         content.Children.Add(SettingsGroup(replace, unpair));
     }
 
@@ -154,17 +153,17 @@ internal sealed partial class Dashboard
         content.Children.Add(message);
 
         var actions = new C.Primitives.UniformGrid { Rows = 1, Margin = new W.Thickness(0, 20, 0, 0) };
-        var cancel = Button(UiText.Text("Отмена"), DismissPanel);
+        var cancel = Button(UiText.Text("Отмена"), DismissModal);
         cancel.Margin = new W.Thickness(0, 0, 4, 0);
-        cancel.Loaded += (_, _) => { if (panel == Panel.Unpair && ReferenceEquals(drawer, card)) cancel.Focus(); };
+        cancel.Loaded += (_, _) => { if (modal == Modal.Unpair && ReferenceEquals(modalCard, card)) cancel.Focus(); };
         var confirm = Button(UiText.Text("Отвязать"), () =>
         {
-            if (panel != Panel.Unpair) return;
-            if (!identity.Forget(expectedPairKey: pairKey)) { DismissPanel(); return; }
+            if (modal != Modal.Unpair) return;
+            if (!identity.Forget(expectedPairKey: pairKey)) { DismissModal(); return; }
             if (activeTarget.IsRemote) SelectTarget(false);
             ReadDevice();
-            ClosePanel();
-            if (currentPage == Page.Settings) RenderCurrentPage(animate: false);
+            CloseModal();
+            if (currentPage == Page.Settings) OpenSettingsSub(SettingsSubPage.Root, animate: false);
         }, primary: true);
         confirm.Margin = new W.Thickness(4, 0, 0, 0);
         SpringPress(cancel);
