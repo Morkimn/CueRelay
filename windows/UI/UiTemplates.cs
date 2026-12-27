@@ -10,7 +10,7 @@ namespace PocketPlayer;
 /// <summary>
 /// Shared WPF ControlTemplates, animations, and media formatting utilities.
 /// </summary>
-internal static class UiTemplates
+public static class UiTemplates
 {
     public static W.Style CreateButtonStyle() => (W.Style)XamlReader.Parse("""
         <Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -50,7 +50,7 @@ internal static class UiTemplates
             xmlns:p="clr-namespace:PocketPlayer;assembly=CueRelay"
             TargetType="{x:Type CheckBox}">
             <Border Background="{TemplateBinding Background}"
-                    CornerRadius="{Binding (p:UiTemplates.RowRadius), RelativeSource={RelativeSource TemplatedParent}}"
+                    CornerRadius="{TemplateBinding p:UiTemplates.RowRadius}"
                     Padding="8,5,10,5">
                 <DockPanel LastChildFill="True">
                     <Border x:Name="Track" DockPanel.Dock="Right" Width="48" Height="28" CornerRadius="14"

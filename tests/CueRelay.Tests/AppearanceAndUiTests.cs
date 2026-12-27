@@ -75,6 +75,9 @@ public sealed class AppearanceAndUiTests : IDisposable
             var expected = new CornerRadius(21, 21, 8, 8);
             UiTemplates.SetRowRadius(chk, expected);
             Assert.Equal(expected, UiTemplates.GetRowRadius(chk));
+            Assert.True(chk.ApplyTemplate());
+            var outerBorder = Assert.IsType<Border>(VisualTreeHelper.GetChild(chk, 0));
+            Assert.Equal(expected, outerBorder.CornerRadius);
         });
     }
 
