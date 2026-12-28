@@ -136,6 +136,8 @@ internal static class RelayServer
         app.MapGet("/hub/audio", () => Results.Json(new { devices = AudioOutputs.List() }));
         app.MapPost("/hub/audio", (AudioSelectRequest request) =>
             AudioOutputs.SetDefault(request.Id) ? Results.NoContent() : Results.BadRequest());
+        app.MapGet("/hub/audio/stream", (HttpContext context, CancellationToken stop) =>
+            AudioStream.StreamToAsync(context, stop));
     }
 
     private static IResult PairReply(Identity identity, Identity.PairAttempt? attempt) =>

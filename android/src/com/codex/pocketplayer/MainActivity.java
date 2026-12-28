@@ -72,7 +72,7 @@ public final class MainActivity extends Activity {
     private UpdateController updates;
     private PcHubClient pcHub;
     private UiKit kit;
-    private Button sleepTimerBtn;
+    private Button sleepTimerBtn, audioStreamBtn;
     private long sleepUntilMs;
     private boolean sleepAtTrackEnd;
     private String sleepTrackSignature, renderedCoverKey = "";
@@ -170,6 +170,8 @@ public final class MainActivity extends Activity {
     @Override public void onResume() {
         super.onResume();
         SpenProbe.activity(this, true);
+        PcAudioService.setListener(() -> ui.post(this::updateAudioStreamButton));
+        updateAudioStreamButton();
         tv.polling(tvMode);
         updates.checkIfDue();
         if (PhoneLink.connection(this) != null) {
@@ -181,6 +183,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onPause() {
         SpenProbe.activity(this, false);
+        PcAudioService.setListener(null);
         tv.polling(false);
         if (pageDrag != null) completeDrag(pageDrag);
         dismissVolume();
@@ -421,6 +424,7 @@ public final class MainActivity extends Activity {
 
     private void render(Point origin) {
         sleepTimerBtn = null;
+        audioStreamBtn = null;
         widgetFab = null;
         tvFab = null;
         tvRemotePad = null;
@@ -483,16 +487,16 @@ public final class MainActivity extends Activity {
         int dockSpace = DOCK_HEIGHT + DOCK_BOTTOM;
         boolean playerPage = page == Page.PLAYER;
         boolean tvPlayer = playerPage && tvMode;
-        int bottomSpace = dockSpace + WIDGET_BUTTON_GAP + TARGET_BUTTON_SIZE + (paired && !tvPlayer ? WIDGET_BUTTON_SIZE + 18 : 8);
         if (playerPage) {
             scroll.setVerticalScrollBarEnabled(false);
             scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         }
-        content.setPadding(dp(18), dp(18), dp(18), dp(playerPage ? 0 : dockSpace + 19));
+        int bottomPad = playerPage
+            ? (paired && !tvPlayer ? dockSpace + WIDGET_BUTTON_GAP + TARGET_BUTTON_SIZE + 18 : dockSpace + 24)
+            : dockSpace + 19;
+        content.setPadding(dp(18), dp(18), dp(18), dp(bottomPad));
         scroll.addView(content);
-        FrameLayout.LayoutParams scrollPosition = new FrameLayout.LayoutParams(-1, -1);
-        if (playerPage) scrollPosition.bottomMargin = dp(bottomSpace);
-        root.addView(scroll, scrollPosition);
+        root.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout header = row();
         if (playerPage) {
             ImageView logo = icon(R.drawable.ic_logo, null, onAccent, 7);
@@ -786,9 +790,10 @@ public final class MainActivity extends Activity {
         ((GradientDrawable) artwork.getBackground()).setCornerRadius(dp(27));
         artwork.setClipToOutline(true);
         artwork.setContentDescription(tr("Обложка"));
-        card.addView(artwork, new LinearLayout.LayoutParams(dp(166), dp(166)));
+        int artSize = getResources().getConfiguration().screenHeightDp < 780 ? 142 : 154;
+        card.addView(artwork, new LinearLayout.LayoutParams(dp(artSize), dp(artSize)));
 
-        gap(card, 15);
+        gap(card, 12);
         title = label("", 24, text, true);
         title.setGravity(Gravity.CENTER);
         title.setMaxLines(2);
@@ -823,18 +828,35 @@ public final class MainActivity extends Activity {
         playbackRow.addView(controls, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
         addVolume(playbackRow);
         card.addView(playbackRow, new LinearLayout.LayoutParams(-1, -2));
-        gap(content, 12);
+        gap(content, 10);
         LinearLayout quickRow = row();
+        audioStreamBtn = button(audioStreamLabel(), PcAudioService.active || PcAudioService.connecting, () -> PcAudioService.toggle(this));
+        audioStreamBtn.setTextSize(13);
+        audioStreamBtn.setSingleLine(true);
+        audioStreamBtn.setEllipsize(TextUtils.TruncateAt.END);
+        audioStreamBtn.setPadding(dp(8), 0, dp(8), 0);
+        springPress(audioStreamBtn);
+        LinearLayout.LayoutParams audioLp = new LinearLayout.LayoutParams(0, dp(42), 1.15f);
+        audioLp.setMarginEnd(dp(6));
+        quickRow.addView(audioStreamBtn, audioLp);
+
         sleepTimerBtn = button(sleepTimerLabel(), isSleepActive(), this::sleepTimerPanel);
         sleepTimerBtn.setTextSize(13);
+        sleepTimerBtn.setSingleLine(true);
+        sleepTimerBtn.setEllipsize(TextUtils.TruncateAt.END);
+        sleepTimerBtn.setPadding(dp(8), 0, dp(8), 0);
         springPress(sleepTimerBtn);
-        LinearLayout.LayoutParams sleepLp = new LinearLayout.LayoutParams(0, dp(42), 1);
+        LinearLayout.LayoutParams sleepLp = new LinearLayout.LayoutParams(0, dp(42), 1f);
         sleepLp.setMarginEnd(dp(6));
         quickRow.addView(sleepTimerBtn, sleepLp);
-        Button hubBtn = button(tr("Управление ПК"), false, this::pcHubPanel);
+
+        Button hubBtn = button(tr("ПК"), false, this::pcHubPanel);
         hubBtn.setTextSize(13);
+        hubBtn.setSingleLine(true);
+        hubBtn.setEllipsize(TextUtils.TruncateAt.END);
+        hubBtn.setPadding(dp(8), 0, dp(8), 0);
         springPress(hubBtn);
-        quickRow.addView(hubBtn, new LinearLayout.LayoutParams(0, dp(42), 1));
+        quickRow.addView(hubBtn, new LinearLayout.LayoutParams(0, dp(42), 0.72f));
         content.addView(quickRow, new LinearLayout.LayoutParams(-1, -2));
     }
 
@@ -1571,6 +1593,25 @@ public final class MainActivity extends Activity {
         return tr("Сон") + " · " + String.format(java.util.Locale.ROOT, "%02d:%02d", sec / 60, sec % 60);
     }
 
+    private String audioStreamLabel() {
+        if (PcAudioService.connecting) return tr("Подключение…");
+        return PcAudioService.active ? tr("Звук: Вкл") : tr("Звук с ПК");
+    }
+
+    private void updateAudioStreamButton() {
+        if (audioStreamBtn != null) {
+            audioStreamBtn.setText(audioStreamLabel());
+            boolean on = PcAudioService.active || PcAudioService.connecting;
+            audioStreamBtn.setTextColor(on ? onAccent : text);
+            audioStreamBtn.setBackground(ripple(on ? accent : raised, 15));
+        }
+        String err = PcAudioService.lastError;
+        if (err != null && !err.isEmpty()) {
+            PcAudioService.lastError = "";
+            toastHub(false, tr(err));
+        }
+    }
+
     private void updateSleepButton() {
         if (sleepTimerBtn == null) return;
         sleepTimerBtn.setText(sleepTimerLabel());
@@ -1678,6 +1719,9 @@ public final class MainActivity extends Activity {
 
             section(list, tr("Звук Windows"));
             LinearLayout audio = settingsGroup(list);
+            menuRow(audio, R.drawable.ic_play, tr("Слушать звук с ПК"),
+                PcAudioService.active ? tr("Трансляция идёт · нажми чтобы остановить") : tr("Передавать звук Windows на телефон"),
+                PcAudioService.active, () -> { PcAudioService.toggle(this); closePanel(); });
             menuRow(audio, R.drawable.ic_volume, tr("Аудиовыход ПК"), tr("Наушники, колонки, монитор"), false, this::pcAudioPanel);
         }, this::settings, true);
     }

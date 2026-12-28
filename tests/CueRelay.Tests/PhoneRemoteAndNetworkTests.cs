@@ -114,6 +114,25 @@ public sealed class PhoneRemoteAndNetworkTests : IDisposable
         Assert.False(AudioOutputs.SetDefault("non-existent-device-id-12345"));
     }
 
+    [Fact]
+    public void AudioStream_ConvertToPcm16Stereo_ConvertsFloatAndMonoCleanly()
+    {
+        var floatStereo = new float[] { 1.0f, -1.0f, 0.5f, float.NaN };
+        var inBytes = System.Runtime.InteropServices.MemoryMarshal.AsBytes(floatStereo.AsSpan());
+        var outBytes = new byte[8];
+        int written = AudioStream.ConvertToPcm16Stereo(inBytes, outBytes, 2, new AudioStream.FormatInfo(48000, 2, 32, true));
+        Assert.Equal(8, written);
+        Assert.Equal(32767, BitConverter.ToInt16(outBytes, 0));
+        Assert.Equal(-32767, BitConverter.ToInt16(outBytes, 2));
+        Assert.InRange(BitConverter.ToInt16(outBytes, 4), (short)16383, (short)16384);
+        Assert.Equal(0, BitConverter.ToInt16(outBytes, 6));
+
+        var floatMono = new float[] { 0.25f };
+        var monoOut = new byte[4];
+        AudioStream.ConvertToPcm16Stereo(System.Runtime.InteropServices.MemoryMarshal.AsBytes(floatMono.AsSpan()), monoOut, 1, new AudioStream.FormatInfo(48000, 1, 32, true));
+        Assert.Equal(BitConverter.ToInt16(monoOut, 0), BitConverter.ToInt16(monoOut, 2));
+    }
+
     private static string PairDevice(Identity identity)
     {
         var uri = new Uri(identity.OpenPairing(["192.168.1.10"], 43198));

@@ -66,6 +66,30 @@ final class DeskClient {
         return request(address, "/art/" + key, null, true, 3000, 180 * 1024);
     }
 
+    HttpsURLConnection openStream(String address, String path, int readTimeoutMs) throws Exception {
+        if (!Pairing.localAddress(address)) throw new IOException("Address must be local");
+        URL url = new URL("https", address, pairing.port, path);
+        HttpsURLConnection connection = (HttpsURLConnection) url.openConnection(Proxy.NO_PROXY);
+        connection.setSSLSocketFactory(sockets);
+        connection.setHostnameVerifier((host, session) -> {
+            try {
+                trust.checkServerTrusted(new X509Certificate[] { (X509Certificate) session.getPeerCertificates()[0] }, "");
+                return true;
+            } catch (Exception exception) { return false; }
+        });
+        connection.setInstanceFollowRedirects(false);
+        connection.setConnectTimeout(2000);
+        connection.setReadTimeout(readTimeoutMs);
+        connection.setUseCaches(false);
+        connection.setRequestProperty("Authorization", "Bearer " + pairing.secret);
+        int status = connection.getResponseCode();
+        if (status != 200) {
+            connection.disconnect();
+            throw new Status(status);
+        }
+        return connection;
+    }
+
     private byte[] request(String address, String path, JSONObject body, boolean authenticated, int timeout, int limit)
         throws Exception {
         if (!Pairing.localAddress(address)) throw new IOException("Address must be local");

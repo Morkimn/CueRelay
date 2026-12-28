@@ -350,3 +350,10 @@ Windows не смогла сохранить привязку. Проверь д
 Задать минуты|Set minutes
 Отключить таймер|Turn off timer
 мин|min
+Звук с ПК|PC Audio
+Звук: Вкл|Audio: On
+Подключение…|Connecting…
+Слушать звук с ПК|Listen to PC Audio
+Трансляция идёт · нажми чтобы остановить|Streaming · tap to stop
+Передавать звук Windows на телефон|Stream Windows audio to phone
+Идёт трансляция аудио по локальной сети|Streaming audio over local network
