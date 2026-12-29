@@ -30,7 +30,7 @@ internal static class RelayServer
         MapPairingEndpoints(app, identity);
         MapMediaEndpoints(app, identity, media);
         MapPhoneEndpoints(app, phone);
-        MapHubEndpoints(app);
+        MapHubEndpoints(app, identity);
         return app;
     }
 
@@ -55,7 +55,8 @@ internal static class RelayServer
             if ((context.Request.Path == "/phone/exchange" || context.Request.Path == "/hub/clipboard") &&
                 context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
             {
-                limit.MaxRequestBodySize = 108000;
+                limit.MaxRequestBodySize = context.Request.Path == "/hub/clipboard"
+                    ? SystemHub.ClipboardLimit * 6 + 1024 : 108000;
             }
             await next(context);
         });
@@ -122,7 +123,7 @@ internal static class RelayServer
                 ? Results.Json(new { commands }) : Results.Unauthorized());
     }
 
-    private static void MapHubEndpoints(WebApplication app)
+    private static void MapHubEndpoints(WebApplication app, Identity identity)
     {
         app.MapPost("/hub/action", (HubActionRequest request) =>
             SystemHub.ExecuteAction(request.Action) ? Results.NoContent() : Results.BadRequest());
@@ -132,12 +133,25 @@ internal static class RelayServer
             return SystemHub.SetClipboardText(request.Text) ? Results.NoContent() : Results.BadRequest();
         });
         app.MapGet("/hub/clipboard", () =>
-            SystemHub.GetClipboardText() is { } text ? Results.Json(new { text }) : Results.StatusCode(503));
+        {
+            if (SystemHub.GetClipboardText() is not { } text) return Results.StatusCode(503);
+            if (text.Length > SystemHub.ClipboardLimit) return Results.StatusCode(413);
+            return Results.Json(new { text });
+        });
         app.MapGet("/hub/audio", () => Results.Json(new { devices = AudioOutputs.List() }));
         app.MapPost("/hub/audio", (AudioSelectRequest request) =>
             AudioOutputs.SetDefault(request.Id) ? Results.NoContent() : Results.BadRequest());
-        app.MapGet("/hub/audio/stream", (HttpContext context, CancellationToken stop) =>
-            AudioStream.StreamToAsync(context, stop));
+        app.MapGet("/hub/audio/stream", async (HttpContext context, CancellationToken stop) =>
+        {
+            if (identity.AudioLifetime(BearerToken(context)) is not { } lifetime)
+            {
+                context.Response.StatusCode = 401;
+                return;
+            }
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(stop, lifetime);
+            using var abort = lifetime.Register(context.Abort);
+            await AudioStream.StreamToAsync(context, linked.Token);
+        });
     }
 
     private static IResult PairReply(Identity identity, Identity.PairAttempt? attempt) =>

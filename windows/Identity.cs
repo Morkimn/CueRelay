@@ -15,6 +15,7 @@ internal sealed class Identity : IDisposable
     private readonly string preferencesFile;
     private readonly TimeProvider clock;
     private Preferences preferences;
+    private CancellationTokenSource pairingLifetime = new();
     private string? pairCode;
     private DateTimeOffset expires;
     private PairAttempt? attempt;
@@ -149,6 +150,15 @@ internal sealed class Identity : IDisposable
         }
     }
 
+    public CancellationToken? AudioLifetime(string? token)
+    {
+        lock (gate)
+        {
+            if (!Authenticate(token)) return null;
+            return pairingLifetime.Token;
+        }
+    }
+
     public string? RegisterPhone(string? token, string? device)
     {
         lock (gate)
@@ -241,7 +251,15 @@ internal sealed class Identity : IDisposable
         var temporary = preferencesFile + ".tmp";
         File.WriteAllText(temporary, JsonSerializer.Serialize(value));
         File.Move(temporary, preferencesFile, overwrite: true);
+        bool replaced = preferences.TokenHash != value.TokenHash;
         preferences = value;
+        if (replaced)
+        {
+            var previous = pairingLifetime;
+            pairingLifetime = new();
+            previous.Cancel();
+            previous.Dispose();
+        }
     }
 
     private X509Certificate2 LoadCertificate()
@@ -271,7 +289,12 @@ internal sealed class Identity : IDisposable
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
-    public void Dispose() => Certificate.Dispose();
+    public void Dispose()
+    {
+        pairingLifetime.Cancel();
+        pairingLifetime.Dispose();
+        Certificate.Dispose();
+    }
 
     private static string RandomSecret(int bytes) => WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(bytes));
     private static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));

@@ -145,6 +145,7 @@ public final class PcAudioService extends Service {
                 DeskClient client = new DeskClient(pairing);
                 connection = client.openStream(address, "/hub/audio/stream", 4000);
                 activeConnection = connection;
+                if (!running.get() || pairing != PhoneLink.connection(this)) return;
 
                 int sampleRate = 48000;
                 try {
@@ -181,14 +182,10 @@ public final class PcAudioService extends Service {
                 active = true;
                 notifyState();
 
-                byte[] buf = new byte[Math.max(1920, (sampleRate / 50) * 4)];
+                AudioTrack output = track;
                 try (InputStream input = connection.getInputStream()) {
-                    int read;
-                    while (running.get() && (read = input.read(buf)) != -1) {
-                        if (read > 0) {
-                            track.write(buf, 0, read, AudioTrack.WRITE_BLOCKING);
-                        }
-                    }
+                    PcmFrames.copy(input, Math.max(1920, (sampleRate / 50) * 4), running::get,
+                        (data, offset, count) -> output.write(data, offset, count, AudioTrack.WRITE_BLOCKING));
                 }
             } catch (Exception ex) {
                 if (running.get()) {

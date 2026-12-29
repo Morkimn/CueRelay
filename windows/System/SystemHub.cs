@@ -45,9 +45,11 @@ internal static class SystemHub
         }
     }
 
+    internal const int ClipboardLimit = 32768;
+
     public static bool SetClipboardText(string text)
     {
-        if (text is null || text.Length > 65536) return false;
+        if (text is null || text.Length > ClipboardLimit) return false;
         return RunSta(() =>
         {
             try { W.Clipboard.SetText(text); return true; }
@@ -64,8 +66,7 @@ internal static class SystemHub
             if (W.Clipboard.GetData("CanIncludeInClipboardHistory") is MemoryStream stream &&
                 stream.Length >= 1 && stream.ReadByte() == 0) return "";
             if (!W.Clipboard.ContainsText()) return "";
-            var text = W.Clipboard.GetText();
-            return text.Length > 24576 ? text[..24576] : text;
+            return W.Clipboard.GetText();
         }
         catch (ExternalException) { return null; }
     });

@@ -254,7 +254,8 @@ internal static class AudioStream
             isFloat = sub == SubtypeIeeeFloat;
             isPcm = sub == SubtypePcm;
         }
-        if ((!isFloat && !isPcm) || channels <= 0 || bits <= 0 || sampleRate <= 0) return null;
+        if (!(isFloat && bits == 32 || isPcm && bits is 16 or 24 or 32) ||
+            channels <= 0 || sampleRate <= 0) return null;
         return new FormatInfo(sampleRate, channels, bits, isFloat);
     }
 
@@ -281,24 +282,23 @@ internal static class AudioStream
             return outPos;
         }
 
-        if (!format.IsFloat && format.BitsPerSample == 16)
+        if (!format.IsFloat && format.BitsPerSample is 16 or 24 or 32)
         {
-            var samples = MemoryMarshal.Cast<byte, short>(input);
+            // WASAPI integer samples are little endian, with valid bits left aligned.
+            int width = format.BitsPerSample / 8;
             for (int f = 0; f < frames; f++)
             {
-                int baseIdx = f * channels;
-                short l16 = samples[baseIdx];
-                short r16 = channels > 1 ? samples[baseIdx + 1] : l16;
-                output[outPos++] = (byte)(l16 & 0xFF);
-                output[outPos++] = (byte)((l16 >> 8) & 0xFF);
-                output[outPos++] = (byte)(r16 & 0xFF);
-                output[outPos++] = (byte)((r16 >> 8) & 0xFF);
+                int left = f * channels * width + width - 2;
+                int right = channels > 1 ? left + width : left;
+                output[outPos++] = input[left];
+                output[outPos++] = input[left + 1];
+                output[outPos++] = input[right];
+                output[outPos++] = input[right + 1];
             }
             return outPos;
         }
 
-        output[..(frames * 4)].Clear();
-        return frames * 4;
+        throw new NotSupportedException("Unsupported capture format");
     }
 
     private static short FloatToPcm16(float value)

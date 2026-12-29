@@ -73,9 +73,7 @@ public final class MainActivity extends Activity {
     private PcHubClient pcHub;
     private UiKit kit;
     private Button sleepTimerBtn, audioStreamBtn;
-    private long sleepUntilMs;
-    private boolean sleepAtTrackEnd;
-    private String sleepTrackSignature, renderedCoverKey = "";
+    private String renderedCoverKey = "";
     private Button updateNotice, checkUpdateButton, installUpdateButton;
     private TextView updateDetails;
     private Dialog updateSheet;
@@ -205,7 +203,7 @@ public final class MainActivity extends Activity {
 
     private void refresh() {
         if (pageDrag != null) return;
-        checkSleepTimer();
+        updateSleepButton();
         Playback live = targetPlayback();
         String liveCover = Appearance.dynamicAccent(this) && live != null && live.art != null ? live.artworkKey() : "";
         if ((PhoneLink.connection(this) != null) != paired || Appearance.dark(this) != dark ||
@@ -1582,14 +1580,15 @@ public final class MainActivity extends Activity {
     }
 
     private boolean isSleepActive() {
-        return sleepAtTrackEnd || sleepUntilMs > android.os.SystemClock.elapsedRealtime();
+        return PhoneLink.sleepTimer != null;
     }
 
     private String sleepTimerLabel() {
-        if (sleepAtTrackEnd) return tr("Сон · конец трека");
-        long rem = sleepUntilMs - android.os.SystemClock.elapsedRealtime();
-        if (rem <= 0) return tr("Таймер сна");
-        long sec = rem / 1000;
+        SleepTimer timer = PhoneLink.sleepTimer;
+        if (timer == null) return tr("Таймер сна");
+        if (timer.atTrackEnd()) return tr("Сон · конец трека");
+        long rem = timer.deadline - android.os.SystemClock.elapsedRealtime();
+        long sec = Math.max(0, (rem + 999) / 1000);
         return tr("Сон") + " · " + String.format(java.util.Locale.ROOT, "%02d:%02d", sec / 60, sec % 60);
     }
 
@@ -1614,49 +1613,30 @@ public final class MainActivity extends Activity {
 
     private void updateSleepButton() {
         if (sleepTimerBtn == null) return;
-        sleepTimerBtn.setText(sleepTimerLabel());
+        String label = sleepTimerLabel();
+        if (label.contentEquals(sleepTimerBtn.getText())) return;
+        sleepTimerBtn.setText(label);
         boolean active = isSleepActive();
         sleepTimerBtn.setTextColor(active ? onAccent : text);
         sleepTimerBtn.setBackground(ripple(active ? accent : raised, 15));
     }
 
     private void setSleepMinutes(int minutes) {
-        sleepAtTrackEnd = false;
-        sleepTrackSignature = null;
-        sleepUntilMs = minutes > 0 ? android.os.SystemClock.elapsedRealtime() + minutes * 60_000L : 0;
+        if (minutes == 0) {
+            PhoneLink.sleepTimer = null;
+        } else {
+            Playback state = PhoneLink.playback;
+            Playback.Source src = state == null ? null : state.selected;
+            if (src == null || (minutes < 0 && src.title.isEmpty())) {
+                toastHub(false, tr("Выбери плеер с активным треком"));
+                return;
+            }
+            long deadline = minutes < 0 ? 0 : android.os.SystemClock.elapsedRealtime() + minutes * 60_000L;
+            PhoneLink.sleepTimer = new SleepTimer(src.id, src.title, deadline);
+        }
+        PhoneLink.start(this, "sleep-timer", null);
         closePanel();
         updateSleepButton();
-    }
-
-    private void setSleepTrackEnd() {
-        sleepUntilMs = 0;
-        sleepAtTrackEnd = true;
-        Playback.Source src = selectedSource();
-        sleepTrackSignature = src == null ? null : src.id + "|" + src.title;
-        closePanel();
-        updateSleepButton();
-    }
-
-    private void checkSleepTimer() {
-        if (sleepAtTrackEnd) {
-            Playback.Source src = selectedSource();
-            String sig = src == null ? null : src.id + "|" + src.title;
-            if (sleepTrackSignature != null && !sleepTrackSignature.equals(sig)) {
-                sleepAtTrackEnd = false;
-                sleepTrackSignature = null;
-                if (src != null && src.playing) activeTarget().sendCommand("pause", src);
-            }
-            updateSleepButton();
-            return;
-        }
-        if (sleepUntilMs > 0) {
-            if (android.os.SystemClock.elapsedRealtime() >= sleepUntilMs) {
-                sleepUntilMs = 0;
-                Playback.Source src = selectedSource();
-                if (src != null && src.playing) activeTarget().sendCommand("pause", src);
-            }
-            updateSleepButton();
-        }
     }
 
     private void sleepTimerPanel() {
@@ -1675,7 +1655,9 @@ public final class MainActivity extends Activity {
                 list.addView(r, new LinearLayout.LayoutParams(-1, -2));
                 gap(list, 6);
             }
-            list.addView(button(tr("В конце текущего трека"), sleepAtTrackEnd, this::setSleepTrackEnd), full(46));
+            SleepTimer timer = PhoneLink.sleepTimer;
+            list.addView(button(tr("В конце текущего трека"), timer != null && timer.atTrackEnd(),
+                () -> setSleepMinutes(-1)), full(46));
             if (isSleepActive()) {
                 gap(list, 6);
                 list.addView(button(tr("Отключить таймер"), true, () -> setSleepMinutes(0)), full(46));
@@ -1699,6 +1681,10 @@ public final class MainActivity extends Activity {
             menuRow(clip, R.drawable.ic_right, tr("Отправить буфер на ПК"), tr("Скопировать текст в буфер Windows"), false, () -> {
                 String text = PcHubClient.readPhoneClipboard(this);
                 if (text.isEmpty()) { toastHub(false, tr("Буфер телефона пуст")); return; }
+                if (text.length() > PcHubClient.CLIPBOARD_LIMIT) {
+                    toastHub(false, tr("Текст слишком длинный. Буфер не изменён"));
+                    return;
+                }
                 pcHub.pushClipboard(text, false, ok -> toastHub(ok, tr("Отправлено в буфер ПК")));
             });
             menuRow(clip, R.drawable.ic_monitor, tr("Открыть ссылку на ПК"), tr("Открыть URL из буфера в браузере ПК"), false, () -> {
@@ -1710,7 +1696,8 @@ public final class MainActivity extends Activity {
                 pcHub.pushClipboard(text, true, ok -> toastHub(ok, tr("Ссылка открыта на ПК")));
             });
             menuRow(clip, R.drawable.ic_left, tr("Забрать буфер с ПК"), tr("Скопировать текст из Windows"), false, () ->
-                pcHub.pullClipboard(text -> {
+                pcHub.pullClipboard((text, tooLarge) -> {
+                    if (tooLarge) { toastHub(false, tr("Текст слишком длинный. Буфер не изменён")); return; }
                     if (text == null) { toastHub(false, ""); return; }
                     if (text.isEmpty()) { toastHub(false, tr("Буфер ПК пуст")); return; }
                     PcHubClient.writePhoneClipboard(this, text);

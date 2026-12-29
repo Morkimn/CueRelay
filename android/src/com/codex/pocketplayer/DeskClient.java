@@ -57,7 +57,9 @@ final class DeskClient {
     }
 
     JSONObject json(String address, String path, JSONObject body, boolean authenticated, int timeout) throws Exception {
-        byte[] bytes = request(address, path, body, authenticated, timeout, 96 * 1024);
+        // A JSON escape can occupy six bytes for a single UTF-16 code unit.
+        int limit = "/hub/clipboard".equals(path) ? PcHubClient.CLIPBOARD_LIMIT * 6 + 1024 : 96 * 1024;
+        byte[] bytes = request(address, path, body, authenticated, timeout, limit);
         return bytes.length == 0 ? new JSONObject() : new JSONObject(new String(bytes, StandardCharsets.UTF_8));
     }
 

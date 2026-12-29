@@ -351,6 +351,8 @@ Windows не смогла сохранить привязку. Проверь д
 Отключить таймер|Turn off timer
 мин|min
 Звук с ПК|PC Audio
+Выбери плеер с активным треком|Select a player with an active track
+Текст слишком длинный. Буфер не изменён|Text is too long. Clipboard unchanged
 Звук: Вкл|Audio: On
 Подключение…|Connecting…
 Слушать звук с ПК|Listen to PC Audio

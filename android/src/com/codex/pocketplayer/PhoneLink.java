@@ -30,6 +30,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class PhoneLink extends Service {
     static volatile Playback playback;
+    static volatile SleepTimer sleepTimer;
+    private final Runnable timerDeadline = this::checkSleepTimer;
     static volatile boolean accessDenied;
     static volatile String activeAddress;
     private static volatile Pairing connection;
@@ -71,6 +73,10 @@ public final class PhoneLink extends Service {
     }
 
     static void setConnection(Context context, Pairing value) {
+        if (connection != value) {
+            context.stopService(new Intent(context, PcAudioService.class));
+            sleepTimer = null;
+        }
         if (value == null) Pairing.clear(context);
         connection = value;
         accessDenied = false;
@@ -119,6 +125,13 @@ public final class PhoneLink extends Service {
         if (!running || (intent != null && "stop".equals(intent.getAction()))) {
             stopSelf();
             return START_NOT_STICKY;
+        }
+        if (intent != null && "sleep-timer".equals(intent.getAction())) {
+            main.removeCallbacks(timerDeadline);
+            SleepTimer timer = sleepTimer;
+            if (timer != null && !timer.atTrackEnd())
+                main.postDelayed(timerDeadline, Math.max(0, timer.deadline - SystemClock.elapsedRealtime()));
+            return START_STICKY;
         }
         if (intent != null && "surface".equals(intent.getAction())) updateSurfaces();
         if (intent != null && intent.getAction() != null && !"refresh".equals(intent.getAction()) &&
@@ -248,11 +261,27 @@ public final class PhoneLink extends Service {
             accessDenied = false;
             Appearance.takeRemote(this, updated);
             showPlayback(updated, Pairing.prefs(this).getString("source", ""));
+            checkSleepTimer();
             if (reconnected) {
                 Diagnostics.record(this, "connection", "connected", null);
                 schedulePhoneUpdate();
             }
         });
+    }
+
+    private void checkSleepTimer() {
+        SleepTimer timer = sleepTimer;
+        Playback state = playback;
+        if (!running || timer == null || state == null || reachable == null || pairing != connection) return;
+        for (Playback.Source source : state.sources) {
+            if (!timer.due(SystemClock.elapsedRealtime(), source.id, source.title)) continue;
+            sleepTimer = null;
+            main.removeCallbacks(timerDeadline);
+            if (source.playing) runSafely(commands, () -> {
+                if (running && pairing == connection) execute("pause", timer.sourceId);
+            });
+            return;
+        }
     }
 
     private void showPlayback(Playback state, String sourceId) {
@@ -444,6 +473,7 @@ public final class PhoneLink extends Service {
 
     @Override public void onDestroy() {
         running = false;
+        sleepTimer = null;
         poller.shutdownNow();
         commands.shutdownNow();
         covers.shutdownNow();

@@ -133,6 +133,50 @@ public sealed class PhoneRemoteAndNetworkTests : IDisposable
         Assert.Equal(BitConverter.ToInt16(monoOut, 0), BitConverter.ToInt16(monoOut, 2));
     }
 
+    [Fact]
+    public void AudioLifetime_EndsOnReplacementAndRevocation()
+    {
+        using var identity = new Identity(tempDir);
+        var first = PairDevice(identity);
+        var stream = identity.AudioLifetime(first)!.Value;
+        var second = PairDevice(identity);
+        Assert.True(stream.IsCancellationRequested);
+        Assert.Null(identity.AudioLifetime(first));
+        var current = identity.AudioLifetime(second)!.Value;
+        Assert.False(current.IsCancellationRequested);
+        Assert.True(identity.Forget(second));
+        Assert.True(current.IsCancellationRequested);
+        Assert.Null(identity.AudioLifetime(second));
+    }
+
+    [Theory]
+    [InlineData(16)]
+    [InlineData(24)]
+    [InlineData(32)]
+    public void AudioStream_IntegerPcmPreservesHighBits(int bits)
+    {
+        int width = bits / 8;
+        var input = new byte[width * 4];
+        input[width - 1] = 0x40;
+        input[width * 2 - 1] = 0xc0;
+        input[width * 3 - 1] = 0x80;
+        input[width * 4 - 2] = 0xff;
+        input[width * 4 - 1] = 0x7f;
+        var output = new byte[8];
+        Assert.Equal(8, AudioStream.ConvertToPcm16Stereo(input, output, 2, new(48000, 2, bits, false)));
+        Assert.Equal(new byte[] { 0, 64, 0, 192, 0, 128, 255, 127 }, output);
+    }
+
+    [Fact]
+    public void Clipboard_EscapedTextFitsAndroidBudgetAndOversizeIsRejected()
+    {
+        var text = new string('я', SystemHub.ClipboardLimit - 4) + "🎧\"\n";
+        Assert.Equal(SystemHub.ClipboardLimit, text.Length);
+        var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { text });
+        Assert.InRange(bytes.Length, 96 * 1024 + 1, 32768 * 6 + 1024);
+        Assert.False(SystemHub.SetClipboardText(text + "x"));
+    }
+
     private static string PairDevice(Identity identity)
     {
         var uri = new Uri(identity.OpenPairing(["192.168.1.10"], 43198));

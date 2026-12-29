@@ -12,11 +12,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 
 /**
  * Local continuity client for Windows Hub endpoints: quick actions, clipboard/URL sharing, and audio outputs.
  */
 final class PcHubClient implements AutoCloseable {
+    static final int CLIPBOARD_LIMIT = 32768;
     static final class AudioOutput {
         final String id, name;
         final boolean isDefault;
@@ -46,20 +48,28 @@ final class PcHubClient implements AutoCloseable {
     }
 
     void pushClipboard(String text, boolean openUrl, Consumer<Boolean> callback) {
-        if (text == null || text.isEmpty()) { callback.accept(false); return; }
-        String safe = text.length() > 32768 ? text.substring(0, 32768) : text;
+        if (text == null || text.isEmpty() || text.length() > CLIPBOARD_LIMIT) { callback.accept(false); return; }
         run((client, address) -> {
             client.json(address, "/hub/clipboard",
-                new JSONObject().put("text", safe).put("openUrl", openUrl), true, 4000);
+                new JSONObject().put("text", text).put("openUrl", openUrl), true, 4000);
             return true;
         }, ok -> callback.accept(Boolean.TRUE.equals(ok)));
     }
 
-    void pullClipboard(Consumer<String> callback) {
+    void pullClipboard(BiConsumer<String, Boolean> callback) {
         run((client, address) -> {
-            JSONObject reply = client.json(address, "/hub/clipboard", null, true, 4000);
-            return reply.optString("text", null);
-        }, callback);
+            try {
+                return client.json(address, "/hub/clipboard", null, true, 4000);
+            } catch (DeskClient.Status status) {
+                if (status.code != 413) throw status;
+                return new JSONObject().put("tooLarge", true);
+            }
+        }, reply -> {
+            String text = reply == null ? null : reply.optString("text", null);
+            boolean tooLarge = reply != null && reply.optBoolean("tooLarge") ||
+                text != null && text.length() > CLIPBOARD_LIMIT;
+            callback.accept(tooLarge ? null : text, tooLarge);
+        });
     }
 
     void listAudioOutputs(Consumer<List<AudioOutput>> callback) {
