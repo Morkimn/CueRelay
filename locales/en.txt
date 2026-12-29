@@ -351,6 +351,30 @@ Windows не смогла сохранить привязку. Проверь д
 Отключить таймер|Turn off timer
 мин|min
 Звук с ПК|PC Audio
+Остановить трансляцию|Stop streaming
+Не удалось прочитать запись|Could not read log entry
+Приложение запущено|App started
+Приложение на экране|App in foreground
+Приложение в фоне|App in background
+Экран выключен|Screen off
+Экран заблокирован|Screen locked
+Экран разблокирован|Screen unlocked
+Жест S Pen|S Pen gesture
+Неизвестная кнопка S Pen|Unmapped S Pen button
+Команда плеера|Media command
+Связь с ПК установлена|Connected to PC
+Установлена последняя версия|App is up to date
+Доступно обновление|Update available
+Не удалось проверить обновления|Update check failed
+Не удалось скачать обновление|Update download failed
+Установка запущена|Installer started
+Не удалось запустить установку|Installer failed to start
+Код привязки прочитан|Pairing code received
+Привязка сохранена|Pairing saved
+Код привязки отклонён|Pairing code rejected
+ПК не ответил вовремя|PC response timed out
+Ошибка защищённого соединения|Secure connection failed
+Не удалось подключить телевизор|TV pairing failed
 Выбери плеер с активным треком|Select a player with an active track
 Текст слишком длинный. Буфер не изменён|Text is too long. Clipboard unchanged
 Звук: Вкл|Audio: On

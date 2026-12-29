@@ -51,7 +51,7 @@ public final class MainActivity extends Activity {
     private static final int SCAN = 10, CAMERA = 11, EXPORT_LOG = 13;
     private static final int SHEET_SIDE_INSET = 18, SHEET_BOTTOM_INSET = 9;
     private static final int DOCK_HEIGHT = 64, DOCK_BOTTOM = 8;
-    private static final int TARGET_BUTTON_SIZE = 54, WIDGET_BUTTON_SIZE = 44, WIDGET_BUTTON_GAP = 24;
+    private static final int TARGET_BUTTON_SIZE = 54;
     private static final String VOLUME_KEYS = "remote-volume-keys";
     private static final int SCAN_TV = 28, CAMERA_TV = 29;
     private Float dockReleaseX;
@@ -95,7 +95,7 @@ public final class MainActivity extends Activity {
     private long volumeQuietUntil;
     private float swipeX, swipeY;
     private boolean pageSwipe, volumeKeyHeld;
-    private View dockSurface, widgetFab, tvFab;
+    private View dockSurface, tvFab;
     private TvController tv;
     private boolean tvMode;
     private View tvPower;
@@ -333,7 +333,6 @@ public final class MainActivity extends Activity {
         FrameLayout root = (FrameLayout) pageScroll.getParent();
         root.addView(outgoing, 0, new FrameLayout.LayoutParams(-1, -1));
         outgoing.scrollTo(0, drag.scrollY);
-        if (widgetFab != null) widgetFab.setVisibility(View.INVISIBLE);
         if (tvFab != null) tvFab.setVisibility(View.INVISIBLE);
     }
 
@@ -381,7 +380,6 @@ public final class MainActivity extends Activity {
             return;
         }
         pageScroll.setTranslationX(0);
-        if (widgetFab != null) widgetFab.setVisibility(View.VISIBLE);
         if (tvFab != null) tvFab.setVisibility(View.VISIBLE);
         if (pageDock != null) pageDock.place(pageDock.tabs.getChildAt(page.ordinal()).getLeft());
         updatePlayback(targetPlayback());
@@ -423,7 +421,6 @@ public final class MainActivity extends Activity {
     private void render(Point origin) {
         sleepTimerBtn = null;
         audioStreamBtn = null;
-        widgetFab = null;
         tvFab = null;
         tvRemotePad = null;
         tvPower = null;
@@ -489,9 +486,7 @@ public final class MainActivity extends Activity {
             scroll.setVerticalScrollBarEnabled(false);
             scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         }
-        int bottomPad = playerPage
-            ? (paired && !tvPlayer ? dockSpace + WIDGET_BUTTON_GAP + TARGET_BUTTON_SIZE + 18 : dockSpace + 24)
-            : dockSpace + 19;
+        int bottomPad = dockSpace + (playerPage ? 24 : 19);
         content.setPadding(dp(18), dp(18), dp(18), dp(bottomPad));
         scroll.addView(content);
         root.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
@@ -504,7 +499,8 @@ public final class MainActivity extends Activity {
             logoSize.setMarginEnd(dp(10));
             header.addView(logo, logoSize);
         }
-        TextView name = label(playerPage ? BuildProfile.TITLE : tr(page.label), tvPlayer ? 22 : playerPage ? 34 : 36, text, true);
+        int brandSize = paired && (BuildProfile.DEV || getResources().getConfiguration().screenWidthDp < 360) ? 27 : 34;
+        TextView name = label(playerPage ? BuildProfile.TITLE : tr(page.label), tvPlayer ? 22 : playerPage ? brandSize : 36, text, true);
         name.setLetterSpacing(-0.027f);
         if (tvPlayer) {
             name.setSingleLine(true);
@@ -559,16 +555,12 @@ public final class MainActivity extends Activity {
             }
         }
         if (playerPage && paired && !tvPlayer) {
-            ImageView add = icon(R.drawable.ic_add, tr("Добавить виджет"), dim, 11);
-            add.setBackground(ripple(Appearance.mix(background, panel, .55), 15));
-            add.setOnClickListener(v -> gallery());
-            springPress(add);
-            FrameLayout.LayoutParams anchor = new FrameLayout.LayoutParams(dp(WIDGET_BUTTON_SIZE), dp(WIDGET_BUTTON_SIZE),
-                Gravity.END | Gravity.BOTTOM);
-            anchor.setMarginEnd(dp(18 + (TARGET_BUTTON_SIZE - WIDGET_BUTTON_SIZE) / 2));
-            anchor.bottomMargin = dp(dockSpace + WIDGET_BUTTON_GAP + TARGET_BUTTON_SIZE + 9);
-            root.addView(add, anchor);
-            widgetFab = add;
+            gap(content, 9);
+            LinearLayout shortcuts = row();
+            addPlayerShortcut(shortcuts, R.drawable.ic_add, tr("Добавить виджет"), this::gallery);
+            shortcuts.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
+            addPlayerShortcut(shortcuts, R.drawable.ic_tv, tr("Телевизор"), this::switchTarget);
+            content.addView(shortcuts);
         }
         if (page == Page.SOURCES) {
             sourceSignature = null;
@@ -577,7 +569,7 @@ public final class MainActivity extends Activity {
         } else if (page == Page.SETTINGS) {
             settingsContent(content);
         }
-        if (playerPage) {
+        if (playerPage && (!paired || tvPlayer)) {
             ImageView target = icon(tvMode ? R.drawable.ic_tv : R.drawable.ic_monitor,
                 tr(tvMode ? "Переключиться на ПК" : "Переключиться на телевизор"), tvMode ? onAccent : text, 13);
             target.setBackground(ripple(tvMode ? accent : raised, 20));
@@ -587,7 +579,7 @@ public final class MainActivity extends Activity {
             springPress(target);
             FrameLayout.LayoutParams anchor = new FrameLayout.LayoutParams(dp(TARGET_BUTTON_SIZE), dp(TARGET_BUTTON_SIZE), Gravity.END | Gravity.BOTTOM);
             anchor.setMarginEnd(dp(18));
-            anchor.bottomMargin = dp(dockSpace + WIDGET_BUTTON_GAP);
+            anchor.bottomMargin = dp(dockSpace + 24);
             root.addView(target, anchor);
             tvFab = target;
         }
@@ -778,6 +770,21 @@ public final class MainActivity extends Activity {
         card.addView(button(tr("Вставить код"), false, this::pasteCode), full(48));
     }
 
+    private void addPlayerShortcut(LinearLayout parent, int glyph, String name, Runnable click) {
+        LinearLayout shortcut = row();
+        shortcut.setGravity(Gravity.CENTER);
+        shortcut.setMinimumHeight(dp(54));
+        shortcut.setPadding(dp(9), dp(8), dp(9), dp(8));
+        shortcut.setBackground(ripple(panel, 18));
+        shortcut.addView(icon(glyph, null, accent, 0), new LinearLayout.LayoutParams(dp(20), dp(20)));
+        TextView caption = label(name, 14, text, true);
+        caption.setPadding(dp(7), 0, 0, 0);
+        shortcut.addView(caption);
+        shortcut.setOnClickListener(v -> click.run());
+        springPress(shortcut);
+        parent.addView(shortcut, new LinearLayout.LayoutParams(0, -2, 1));
+    }
+
     private void renderPlayer() {
         LinearLayout card = card(content);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -788,7 +795,8 @@ public final class MainActivity extends Activity {
         ((GradientDrawable) artwork.getBackground()).setCornerRadius(dp(27));
         artwork.setClipToOutline(true);
         artwork.setContentDescription(tr("Обложка"));
-        int artSize = getResources().getConfiguration().screenHeightDp < 780 ? 142 : 154;
+        int height = getResources().getConfiguration().screenHeightDp;
+        int artSize = Math.max(142, Math.min(196, 154 + (height - 780) / 2));
         card.addView(artwork, new LinearLayout.LayoutParams(dp(artSize), dp(artSize)));
 
         gap(card, 12);
@@ -1168,39 +1176,44 @@ public final class MainActivity extends Activity {
         menuRow(automatic, R.drawable.ic_auto, tr("Автовыбор"), activeTarget().autoSelectSubtitle(this),
             selected.isEmpty() || state.sources.stream().noneMatch(source -> source.id.equals(selected)), () -> selectSource(""));
         gap(sourcesGrid, 15);
-        for (int i = 0; i < state.sources.size(); i += 2) {
+        int columns = getResources().getConfiguration().screenWidthDp >= 640 ? 2 : 1;
+        for (int i = 0; i < state.sources.size(); i += columns) {
             LinearLayout line = row();
             sourcesGrid.addView(line, new LinearLayout.LayoutParams(-1, -2));
             addSourceTile(line, state.sources.get(i), selected);
-            View space = new View(this);
-            line.addView(space, new LinearLayout.LayoutParams(dp(9), 1));
-            if (i + 1 < state.sources.size()) addSourceTile(line, state.sources.get(i + 1), selected);
-            else line.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+            if (columns == 2 && i + 1 < state.sources.size()) {
+                line.addView(new View(this), new LinearLayout.LayoutParams(dp(9), 1));
+                addSourceTile(line, state.sources.get(i + 1), selected);
+            }
             gap(sourcesGrid, 9);
         }
     }
 
     private void addSourceTile(LinearLayout line, Playback.Source source, String selected) {
         boolean active = source.id.equals(selected);
-        LinearLayout tile = column();
+        LinearLayout tile = row();
         tile.setGravity(Gravity.CENTER_VERTICAL);
         tile.setPadding(dp(13), dp(12), dp(13), dp(12));
         tile.setBackground(ripple(active ? Appearance.mix(panel, accent, .20) : panel, 22));
         tile.setSelected(active);
-        tile.addView(icon(active ? R.drawable.ic_check : R.drawable.ic_note, null, active ? accent : dim, 0),
-            new LinearLayout.LayoutParams(dp(20), dp(20)));
-        gap(tile, 8);
+        ImageView glyph = icon(active ? R.drawable.ic_check : R.drawable.ic_note, null, active ? onAccent : accent, 10);
+        glyph.setBackground(shape(active ? accent : raised, 14));
+        tile.addView(glyph, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        LinearLayout labels = column();
+        labels.setPadding(dp(12), 0, 0, 0);
+        tile.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
         TextView app = label(source.app, 16, text, true);
         app.setSingleLine();
         app.setEllipsize(TextUtils.TruncateAt.END);
-        tile.addView(app);
-        TextView title = label(source.displayTitle(), 13, dim, false);
-        title.setSingleLine();
+        labels.addView(app);
+        TextView title = label(source.title, 14, dim, false);
+        title.setMaxLines(3);
         title.setEllipsize(TextUtils.TruncateAt.END);
-        tile.addView(title);
+        if (!source.title.isEmpty()) labels.addView(title);
+        tile.setContentDescription(source.app + " " + source.title);
         tile.setOnClickListener(v -> selectSource(source.id));
         springPress(tile);
-        line.addView(tile, new LinearLayout.LayoutParams(0, dp(110), 1));
+        line.addView(tile, new LinearLayout.LayoutParams(0, -2, 1));
     }
 
     private void selectSource(String id) {
@@ -1479,12 +1492,78 @@ public final class MainActivity extends Activity {
             }), full(48));
             gap(body, 10);
             String[] lines = log.split("\n");
-            StringBuilder tail = new StringBuilder();
-            for (int i = Math.max(0, lines.length - 80); i < lines.length; i++) tail.append(lines[i]).append('\n');
-            TextView preview = label(tail.toString(), 12, dim, false);
-            preview.setTextIsSelectable(true);
-            body.addView(preview);
+            java.time.format.DateTimeFormatter clock = java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss");
+            java.time.format.DateTimeFormatter date = java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy");
+            String day = "";
+            LinearLayout group = null;
+            for (int i = lines.length - 1; i >= Math.max(0, lines.length - 80); i--) {
+                try {
+                    JSONObject entry = new JSONObject(lines[i]);
+                    java.time.ZonedDateTime time = java.time.Instant.parse(entry.getString("ts"))
+                        .atZone(java.time.ZoneId.systemDefault());
+                    if (!day.equals(date.format(time))) {
+                        day = date.format(time);
+                        section(body, day);
+                        group = settingsGroup(body);
+                    }
+                    String error = entry.isNull("error") ? "" : entry.optString("error");
+                    LinearLayout item = column();
+                    item.setPadding(dp(13), dp(10), dp(13), dp(10));
+                    String event = entry.getString("event");
+                    item.addView(label(diagnosticTitle(event), 15, text, true));
+                    String detail = clock.format(time) + "  ·  v" + entry.optString("version", "?");
+                    if ("spen".equals(entry.optString("component"))) {
+                        detail += "  ·  " + tr(event.endsWith("_screen_off") ? "Экран выключен" :
+                            event.endsWith("_locked") ? "Экран заблокирован" : "Экран разблокирован");
+                    }
+                    if (!error.isEmpty()) detail += "  ·  " + error;
+                    item.addView(label(detail, 13, error.isEmpty() ? dim : accent, false));
+                    item.setOnClickListener(v -> {
+                        if (item.getChildCount() > 2) item.removeViewAt(2);
+                        else {
+                            TextView raw = label(entry.toString(), 12, dim, false);
+                            raw.setPadding(0, dp(8), 0, 0);
+                            raw.setTextIsSelectable(true);
+                            item.addView(raw);
+                        }
+                    });
+                    addSettingsRow(group, item, panel);
+                } catch (org.json.JSONException | java.time.DateTimeException invalid) {
+                    body.addView(label(tr("Не удалось прочитать запись"), 14, dim, false));
+                }
+            }
         }, this::settings, true);
+    }
+
+    private String diagnosticTitle(String event) {
+        if (event.startsWith("activity_resumed_")) return tr("Приложение на экране");
+        if (event.startsWith("activity_paused_")) return tr("Приложение в фоне");
+        if (event.startsWith("air_slot_")) return tr("Жест S Pen");
+        if (event.startsWith("unmapped_key_scan_")) return tr("Неизвестная кнопка S Pen");
+        if (event.startsWith("media_button_") || event.startsWith("media_transport_"))
+            return tr("Команда плеера");
+        switch (event) {
+            case "peer_request_failed":
+            case "http_error": return tr("Привязка не завершена");
+            case "started": return tr("Приложение запущено");
+            case "connected": return tr("Связь с ПК установлена");
+            case "lost": return tr("Связь с компьютером потеряна");
+            case "up_to_date": return tr("Установлена последняя версия");
+            case "update_available": return tr("Доступно обновление");
+            case "check_failed": return tr("Не удалось проверить обновления");
+            case "download_failed": return tr("Не удалось скачать обновление");
+            case "installer_started": return tr("Установка запущена");
+            case "installer_failed": return tr("Не удалось запустить установку");
+            case "invite_scanned": return tr("Код привязки прочитан");
+            case "credentials_saved": return tr("Привязка сохранена");
+            case "invitation_rejected": return tr("Код привязки отклонён");
+            case "peer_timeout": return tr("ПК не ответил вовремя");
+            case "tls_failed": return tr("Ошибка защищённого соединения");
+            case "failed": return tr("Привязка не завершена");
+            case "pair_failed": return tr("Не удалось подключить телевизор");
+            case "export_failed": return tr("Не удалось сохранить журнал.");
+            default: return event.replace('_', ' ');
+        }
     }
 
     private void appearanceSettings() {
@@ -1667,18 +1746,17 @@ public final class MainActivity extends Activity {
 
     private void pcHubPanel() {
         panel(tr("Управление ПК"), list -> {
-            section(list, tr("Быстрые действия"));
             LinearLayout actions = settingsGroup(list);
-            menuRow(actions, R.drawable.ic_power, tr("Заблокировать ПК"), tr("Блокировка экрана Windows"), false, () ->
+            hubRow(actions, R.drawable.ic_power, tr("Заблокировать ПК"), () ->
                 pcHub.sendAction("lock", ok -> toastHub(ok, tr("ПК заблокирован"))));
-            menuRow(actions, R.drawable.ic_moon, tr("Спящий режим"), tr("Перевести ПК в сон"), false, () ->
+            hubRow(actions, R.drawable.ic_moon, tr("Спящий режим"), () ->
                 pcHub.sendAction("sleep", ok -> toastHub(ok, tr("ПК переходит в сон"))));
-            menuRow(actions, R.drawable.ic_volume, tr("Выключить / включить звук"), tr("Переключить mute в Windows"), false, () ->
+            hubRow(actions, R.drawable.ic_volume, tr("Выключить / включить звук"), () ->
                 pcHub.sendAction("mute", ok -> toastHub(ok, tr("Звук переключён"))));
 
             section(list, tr("Буфер обмена и ссылки"));
             LinearLayout clip = settingsGroup(list);
-            menuRow(clip, R.drawable.ic_right, tr("Отправить буфер на ПК"), tr("Скопировать текст в буфер Windows"), false, () -> {
+            hubRow(clip, R.drawable.ic_right, tr("Отправить буфер на ПК"), () -> {
                 String text = PcHubClient.readPhoneClipboard(this);
                 if (text.isEmpty()) { toastHub(false, tr("Буфер телефона пуст")); return; }
                 if (text.length() > PcHubClient.CLIPBOARD_LIMIT) {
@@ -1687,7 +1765,7 @@ public final class MainActivity extends Activity {
                 }
                 pcHub.pushClipboard(text, false, ok -> toastHub(ok, tr("Отправлено в буфер ПК")));
             });
-            menuRow(clip, R.drawable.ic_monitor, tr("Открыть ссылку на ПК"), tr("Открыть URL из буфера в браузере ПК"), false, () -> {
+            hubRow(clip, R.drawable.ic_monitor, tr("Открыть ссылку на ПК"), () -> {
                 String text = PcHubClient.readPhoneClipboard(this).trim();
                 if (!text.startsWith("http://") && !text.startsWith("https://")) {
                     toastHub(false, tr("В буфере нет ссылки http/https"));
@@ -1695,7 +1773,7 @@ public final class MainActivity extends Activity {
                 }
                 pcHub.pushClipboard(text, true, ok -> toastHub(ok, tr("Ссылка открыта на ПК")));
             });
-            menuRow(clip, R.drawable.ic_left, tr("Забрать буфер с ПК"), tr("Скопировать текст из Windows"), false, () ->
+            hubRow(clip, R.drawable.ic_left, tr("Забрать буфер с ПК"), () ->
                 pcHub.pullClipboard((text, tooLarge) -> {
                     if (tooLarge) { toastHub(false, tr("Текст слишком длинный. Буфер не изменён")); return; }
                     if (text == null) { toastHub(false, ""); return; }
@@ -1706,11 +1784,16 @@ public final class MainActivity extends Activity {
 
             section(list, tr("Звук Windows"));
             LinearLayout audio = settingsGroup(list);
-            menuRow(audio, R.drawable.ic_play, tr("Слушать звук с ПК"),
-                PcAudioService.active ? tr("Трансляция идёт · нажми чтобы остановить") : tr("Передавать звук Windows на телефон"),
-                PcAudioService.active, () -> { PcAudioService.toggle(this); closePanel(); });
-            menuRow(audio, R.drawable.ic_volume, tr("Аудиовыход ПК"), tr("Наушники, колонки, монитор"), false, this::pcAudioPanel);
+            boolean streaming = PcAudioService.active || PcAudioService.connecting;
+            hubRow(audio, streaming ? R.drawable.ic_pause : R.drawable.ic_play,
+                streaming ? tr("Остановить трансляцию") : tr("Слушать звук с ПК"),
+                () -> { PcAudioService.toggle(this); closePanel(); });
+            hubRow(audio, R.drawable.ic_volume, tr("Аудиовыход ПК"), this::pcAudioPanel);
         }, this::settings, true);
+    }
+
+    private void hubRow(LinearLayout group, int glyph, String name, Runnable click) {
+        menuRow(group, glyph, name, "", false, click).setMinimumHeight(dp(48));
     }
 
     private void pcAudioPanel() {
